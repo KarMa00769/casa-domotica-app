@@ -1,0 +1,196 @@
+{
+  "version": "1.0.0",
+  "description": "Explicit endpoint-method-direction-status-schema-fixture links derived from the OpenAPI contracts. The checker loads the OAS operations and validates that every link matches the declared security, response status and schema reference, and that fixture data validates against the exact schema linked by the OAS.",
+  "links": [
+    {
+      "apiPath": "/identity/auth/login",
+      "method": "post",
+      "direction": "request",
+      "security": "public",
+      "schema": "identity-login-request.json",
+      "fixture": "identity/login-request.json"
+    },
+    {
+      "apiPath": "/identity/auth/login",
+      "method": "post",
+      "direction": "response",
+      "security": "public",
+      "status": 200,
+      "schema": "identity-token-response.json",
+      "fixture": "identity/login-response.json"
+    },
+    {
+      "apiPath": "/identity/auth/refresh",
+      "method": "post",
+      "direction": "request",
+      "security": "public",
+      "schema": "identity-refresh-request.json",
+      "fixture": "identity/refresh-request.json"
+    },
+    {
+      "apiPath": "/identity/auth/refresh",
+      "method": "post",
+      "direction": "response",
+      "security": "public",
+      "status": 200,
+      "schema": "identity-token-response.json",
+      "fixture": "identity/login-response.json"
+    },
+    {
+      "apiPath": "/identity/auth/logout",
+      "method": "post",
+      "direction": "request",
+      "security": "public",
+      "schema": "identity-logout-request.json",
+      "fixture": "identity/logout-request.json"
+    },
+    {
+      "apiPath": "/identity/auth/logout",
+      "method": "post",
+      "direction": "response",
+      "security": "public",
+      "status": 204
+    },
+    {
+      "apiPath": "/identity/me",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "identity-me-response.json",
+      "fixture": "identity/me-response.json"
+    },
+    {
+      "apiPath": "/identity/.well-known/jwks.json",
+      "method": "get",
+      "direction": "response",
+      "security": "public",
+      "status": 200,
+      "schema": "identity-jwks.json",
+      "fixture": "identity/jwks.json"
+    },
+    {
+      "apiPath": "/identity/internal/token",
+      "method": "post",
+      "direction": "request",
+      "security": "public",
+      "schema": "identity-service-token-request.json",
+      "fixture": "identity/service-token-request.json"
+    },
+    {
+      "apiPath": "/identity/internal/token",
+      "method": "post",
+      "direction": "response",
+      "security": "public",
+      "status": 200,
+      "schema": "identity-service-token-response.json",
+      "fixture": "identity/service-token-response.json"
+    },
+    {
+      "apiPath": "/identity/internal/authz/check",
+      "method": "post",
+      "direction": "request",
+      "security": "serviceBearerAuth",
+      "schema": "authz-check-request.json",
+      "fixture": "authz/check-request.json"
+    },
+    {
+      "apiPath": "/identity/internal/authz/check",
+      "method": "post",
+      "direction": "response",
+      "security": "serviceBearerAuth",
+      "status": 200,
+      "schema": "authz-check-response.json",
+      "fixture": "authz/check-response-granted.json"
+    },
+    {
+      "apiPath": "/identity/internal/authz/check",
+      "method": "post",
+      "direction": "response",
+      "security": "serviceBearerAuth",
+      "status": 401,
+      "schema": "problem-details.json",
+      "fixture": "authz/check-response-unauthorized-401.json"
+    },
+    {
+      "apiPath": "/identity/internal/authz/check",
+      "method": "post",
+      "direction": "response",
+      "security": "serviceBearerAuth",
+      "status": 403,
+      "schema": "problem-details.json",
+      "fixture": "authz/check-response-denied.json"
+    },
+    {
+      "apiPath": "/identity/internal/authz/check",
+      "method": "post",
+      "direction": "response",
+      "security": "serviceBearerAuth",
+      "status": 503,
+      "schema": "problem-details.json",
+      "fixture": "authz/check-response-unavailable.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/status",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "home-status.json",
+      "fixture": "home-api/status-response.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/lights/{lightId}/commands",
+      "method": "post",
+      "direction": "request",
+      "security": "userBearerAuth",
+      "schema": "light-command-request.json",
+      "fixture": "home-api/command-request.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/lights/{lightId}/commands",
+      "method": "post",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 202,
+      "schema": "home-command-response.json",
+      "fixture": "home-api/command-response-202.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/lights/{lightId}/commands",
+      "method": "post",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "home-command-resource.json",
+      "fixture": "home-api/command-response-applied.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/lights/{lightId}/commands",
+      "method": "post",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 409,
+      "schema": "problem-details.json",
+      "fixture": "home-api/command-response-conflict-409.json"
+    },
+    {
+      "apiPath": "/commands/{commandId}",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "home-command-resource.json",
+      "fixture": "home-api/command-get-pending.json"
+    },
+    {
+      "apiPath": "/commands/{commandId}",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "home-command-resource.json",
+      "fixture": "home-api/command-response-applied.json"
+    }
+  ]
+}

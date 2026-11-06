@@ -1,0 +1,151 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Home API",
+    "description": "Casa Domótica Home service v1. First flow: light control with durable CommandResult and explicit 202 pending semantics.",
+    "version": "1.0.0"
+  },
+  "servers": [
+    { "url": "http://localhost:5002/api/v1", "description": "Local dev" },
+    { "url": "https://i9n-home-karma26.azurewebsites.net/api/v1", "description": "Azure dev (proposed, not operational)" }
+  ],
+  "paths": {
+    "/houses/{houseId}/status": {
+      "get": {
+        "operationId": "getHouseStatus",
+        "summary": "Current device projection",
+        "security": [{ "userBearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "../schemas/common.json#/$defs/uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status projection.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "../schemas/home-status.json" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/houses/{houseId}/lights/{lightId}/commands": {
+      "post": {
+        "operationId": "sendLightCommand",
+        "summary": "Request a light change",
+        "description": "Returns 202 when first accepted or when replaying a still-pending command. Returns 200 with the current command resource when replaying a terminal command. Returns 409 if idempotency key is reused with different content.",
+        "security": [{ "userBearerAuth": [] }],
+        "parameters": [
+          { "name": "houseId", "in": "path", "required": true, "schema": { "$ref": "../schemas/common.json#/$defs/uuid" } },
+          { "name": "lightId", "in": "path", "required": true, "schema": { "$ref": "../schemas/common.json#/$defs/lightId" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "../schemas/light-command-request.json" }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted or pending replay.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "../schemas/home-command-response.json" }
+              }
+            }
+          },
+          "200": {
+            "description": "Terminal replay.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "../schemas/home-command-resource.json" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/commands/{commandId}": {
+      "get": {
+        "operationId": "getCommandResult",
+        "summary": "Durable command resource",
+        "description": "Returns pending or terminal command resource. Authorizes via house membership.",
+        "security": [{ "userBearerAuth": [] }],
+        "parameters": [
+          { "name": "commandId", "in": "path", "required": true, "schema": { "$ref": "../schemas/common.json#/$defs/commandId" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Command resource.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "../schemas/home-command-resource.json" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "userBearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT-user"
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Bad request",
+        "content": { "application/json": { "schema": { "$ref": "../schemas/problem-details.json" } } }
+      },
+      "Unauthorized": {
+        "description": "Unauthorized",
+        "content": { "application/json": { "schema": { "$ref": "../schemas/problem-details.json" } } }
+      },
+      "Forbidden": {
+        "description": "Forbidden or revoked",
+        "content": { "application/json": { "schema": { "$ref": "../schemas/problem-details.json" } } }
+      },
+      "NotFound": {
+        "description": "House, light or command not found",
+        "content": { "application/json": { "schema": { "$ref": "../schemas/problem-details.json" } } }
+      },
+      "Conflict": {
+        "description": "Duplicate idempotency key with different content",
+        "content": { "application/json": { "schema": { "$ref": "../schemas/problem-details.json" } } }
+      },
+      "TooManyRequests": {
+        "description": "Rate limited",
+        "content": { "application/json": { "schema": { "$ref": "../schemas/problem-details.json" } } }
+      },
+      "ServiceUnavailable": {
+        "description": "Dependency unavailable (Identity, IoT Hub, etc.)",
+        "content": { "application/json": { "schema": { "$ref": "../schemas/problem-details.json" } } }
+      }
+    }
+  }
+}

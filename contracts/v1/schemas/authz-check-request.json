@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://integrador9nocuatri.local/contracts/v1/schemas/authz-check-request.json",
+  "title": "User membership authorization check request v1",
+  "description": "Body of POST /identity/internal/authz/check. Home API authorizes itself via service token; this body carries the user/session to be authorized.",
+  "type": "object",
+  "required": ["userId", "sessionId", "houseId", "action", "correlationId"],
+  "properties": {
+    "userId": { "$ref": "common.json#/$defs/uuid" },
+    "sessionId": { "$ref": "common.json#/$defs/uuid" },
+    "houseId": { "$ref": "common.json#/$defs/houseId" },
+    "action": { "enum": ["home:read", "home:control:lights"] },
+    "resourceId": { "type": ["string", "null"] },
+    "correlationId": { "$ref": "common.json#/$defs/correlationId" }
+  },
+  "additionalProperties": false
+}

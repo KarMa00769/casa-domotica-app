@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://integrador9nocuatri.local/contracts/v1/schemas/jwt-contract.json",
+  "title": "JWT contract v1",
+  "description": "Contracts for user and service tokens. No secrets or real keys are stored here. Fixtures are illustrative and not cryptographic proof.",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/$defs/userAccessToken" },
+    { "$ref": "#/$defs/userRefreshToken" },
+    { "$ref": "#/$defs/serviceAssertion" },
+    { "$ref": "#/$defs/serviceToken" }
+  ],
+  "$defs": {
+    "tokenLifetime": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 604800
+    },
+    "userAccessToken": {
+      "type": "object",
+      "title": "User access token",
+      "description": "Issued by Identity for end users. Audience is an explicit array containing Identity.Public and Home.Public. No wildcard.",
+      "required": ["header", "payload"],
+      "properties": {
+        "header": { "$ref": "common.json#/$defs/jwtHeader" },
+        "payload": {
+          "type": "object",
+          "required": ["iss", "aud", "sub", "sid", "jti", "iat", "exp", "scope"],
+          "properties": {
+            "iss": { "const": "Identity" },
+            "aud": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "uniqueItems": true,
+              "items": { "enum": ["Identity.Public", "Home.Public"] }
+            },
+            "sub": { "$ref": "common.json#/$defs/uuid" },
+            "sid": { "$ref": "common.json#/$defs/uuid" },
+            "jti": { "$ref": "common.json#/$defs/uuid" },
+            "iat": { "type": "integer" },
+            "exp": { "type": "integer" },
+            "scope": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "userRefreshToken": {
+      "type": "object",
+      "title": "User refresh token",
+      "description": "Opaque rotating hash stored server-side. Never a JWT with secrets.",
+      "required": ["tokenFamily", "hash", "expiresAtUtc", "issuedAtUtc", "sessionId"],
+      "properties": {
+        "tokenFamily": { "$ref": "common.json#/$defs/uuid" },
+        "hash": { "type": "string", "minLength": 32 },
+        "expiresAtUtc": { "$ref": "common.json#/$defs/dateTimeUtc" },
+        "issuedAtUtc": { "$ref": "common.json#/$defs/dateTimeUtc" },
+        "sessionId": { "$ref": "common.json#/$defs/uuid" },
+        "revokedAtUtc": { "$ref": "common.json#/$defs/dateTimeUtc" }
+      },
+      "additionalProperties": false
+    },
+    "serviceAssertion": {
+      "type": "object",
+      "title": "Service-to-token-endpoint assertion (Home → Identity)",
+      "description": "Short-lived ES256 JWT signed with Home's private key. Home public key is pinned in Identity dev config. Max lifetime 60s.",
+      "required": ["header", "payload"],
+      "properties": {
+        "header": { "$ref": "common.json#/$defs/jwtHeader" },
+        "payload": {
+          "type": "object",
+          "required": ["iss", "sub", "aud", "jti", "iat", "exp", "client_id"],
+          "properties": {
+            "iss": { "const": "service:home" },
+            "sub": { "const": "service:home" },
+            "aud": { "const": "Identity.TokenEndpoint" },
+            "jti": { "$ref": "common.json#/$defs/uuid" },
+            "iat": { "type": "integer" },
+            "exp": { "type": "integer" },
+            "client_id": { "const": "home" }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "serviceToken": {
+      "type": "object",
+      "title": "Service token (Home → Identity internal API)",
+      "description": "Issued by Identity after validating the service assertion. Used for /internal/authz/check. Never includes user sid.",
+      "required": ["header", "payload"],
+      "properties": {
+        "header": { "$ref": "common.json#/$defs/jwtHeader" },
+        "payload": {
+          "type": "object",
+          "required": ["iss", "aud", "sub", "client_id", "scope", "jti", "iat", "exp"],
+          "properties": {
+            "iss": { "const": "Identity" },
+            "aud": { "const": "Identity.Internal" },
+            "sub": { "const": "service:home" },
+            "client_id": { "const": "home" },
+            "scope": { "const": "identity:authorize" },
+            "jti": { "$ref": "common.json#/$defs/uuid" },
+            "iat": { "type": "integer" },
+            "exp": { "type": "integer" }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}
