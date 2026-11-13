@@ -59,7 +59,7 @@
     },
     "permission": {
       "type": "string",
-      "enum": ["home:read", "home:control:lights", "home:control:security", "identity:authorize"]
+      "enum": ["home:read", "home:control:lights", "home:control:security", "home:control:door", "security:read", "security:manage", "notifications:read", "notifications:manage", "assistant:read", "identity:manage:members", "identity:authorize"]
     },
     "role": {
       "type": "string",
@@ -67,7 +67,7 @@
     },
     "audience": {
       "type": "string",
-      "enum": ["Identity.Public", "Home.Public", "Identity.Internal", "Home.Internal"],
+      "enum": ["Identity.Public", "Home.Public", "Security.Public", "Notifications.Public", "Assistant.Public", "Identity.Internal", "Home.Internal"],
       "description": "Explicit audience values. No wildcards."
     },
     "reasonCode": {

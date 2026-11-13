@@ -7,6 +7,7 @@ using CasaDomotica.Identity.Domain.Interfaces;
 namespace CasaDomotica.Identity.Application.Authentication;
 public sealed class Login(IUserRepository users, ITokenService tokens, IDateTimeProvider clock, IPasswordHasher passwords, ISessionRepository sessions)
 {
+    private static readonly string[] Audiences = ["Identity.Public", "Home.Public", "Security.Public", "Notifications.Public", "Assistant.Public"];
     // Equal-cost verification for unknown accounts; generated once, not a usable account.
     private readonly string _dummyHash = passwords.Hash(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
     public async Task<Result<LoginResponse>> ExecuteAsync(string email, string password, CancellationToken cancellationToken = default)
@@ -19,7 +20,7 @@ public sealed class Login(IUserRepository users, ITokenService tokens, IDateTime
         var session = new Session { Id = Guid.NewGuid(), UserId = user.Id, CreatedAt = now, ExpiresAt = now.AddDays(7) };
         var refresh = NewRefresh();
         // Signing may fail due to missing configuration: do it before persisting a new session.
-        var access = tokens.GenerateAccessToken(user.Id, session.Id, ["Identity.Public", "Home.Public"]);
+        var access = tokens.GenerateAccessToken(user.Id, session.Id, Audiences);
         await sessions.CreateAsync(session, HashRefresh(refresh), cancellationToken);
         return new Result<LoginResponse>.Success(new(access, refresh, 300, 604800, session.Id, user.Id));
     }
@@ -32,7 +33,7 @@ public sealed class Login(IUserRepository users, ITokenService tokens, IDateTime
         if (session is null) return Invalid();
         var user = await users.FindByIdAsync(session.UserId, ct);
         if (user is null || !user.Enabled) { await sessions.RevokeByRefreshAsync(HashRefresh(replacement), ct); return Invalid(); }
-        var access = tokens.GenerateAccessToken(user.Id, session.Id, ["Identity.Public", "Home.Public"]);
+        var access = tokens.GenerateAccessToken(user.Id, session.Id, Audiences);
         return new Result<LoginResponse>.Success(new(access, replacement, 300, Math.Max(0, (int)(session.ExpiresAt - now).TotalSeconds), session.Id, user.Id));
     }
     public Task LogoutAsync(string refreshToken, CancellationToken ct) => sessions.RevokeByRefreshAsync(HashRefresh(refreshToken), ct);

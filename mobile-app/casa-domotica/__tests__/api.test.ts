@@ -2,7 +2,7 @@ jest.mock('../src/core/secureSession', () => ({ saveRefreshToken: jest.fn(), rea
 process.env.EXPO_PUBLIC_IDENTITY_URL = 'https://identity.example';
 process.env.EXPO_PUBLIC_HOME_URL = 'https://home.example';
 // Controlled responses are confined to tests, never shipped as app data.
-const { api, clearSession } = require('../src/core/api') as typeof import('../src/core/api');
+const { api, clearSession, hasSession, setExpiryHandler } = require('../src/core/api') as typeof import('../src/core/api');
 const fetchMock = jest.fn();
 global.fetch = fetchMock;
 const response = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
@@ -48,4 +48,27 @@ it('does not display an invalid security mode as disarmed', async () => {
 it('leaves security unknown when no report exists', async () => {
   await login(); fetchMock.mockResolvedValueOnce(response({}, 404));
   await expect(api.security('house')).resolves.toBeNull();
+});
+it('does not erase a new login when an older request returns unauthorized late', async () => {
+  await login();
+  let resolveOld!: (value: ReturnType<typeof response>) => void;
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+  const expired = jest.fn(); setExpiryHandler(expired);
+  const oldRequest = api.status('house').catch(error => error);
+  clearSession();
+  await login();
+  resolveOld(response({}, 401));
+  await oldRequest;
+  expect(hasSession()).toBe(true);
+  expect(expired).not.toHaveBeenCalled();
+  setExpiryHandler(() => {});
+});
+it('clears the current session and reports expiration after a protected request returns 401', async () => {
+  await login();
+  const expired = jest.fn(); setExpiryHandler(expired);
+  fetchMock.mockResolvedValueOnce(response({}, 401));
+  await expect(api.status('house')).rejects.toMatchObject({ status: 401 });
+  expect(hasSession()).toBe(false);
+  expect(expired).toHaveBeenCalledTimes(1);
+  setExpiryHandler(() => {});
 });

@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using CasaDomotica.Identity.Domain.Interfaces;
+using CasaDomotica.Identity.Application.Authentication;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
 namespace CasaDomotica.Identity.Infrastructure.Security;
@@ -28,8 +29,8 @@ public sealed class JwtTokens : ITokenService, IDisposable
     public string GenerateAccessToken(Guid userId, Guid sessionId, IEnumerable<string> audiences) => Sign(new() { ["aud"] = audiences.ToArray(), ["sub"] = userId.ToString(), ["sid"] = sessionId.ToString(), ["scope"] = "home:read home:control:lights" }, 300);
     public string GenerateServiceToken(string clientId, string scope)
     {
-        if (clientId != "home" || scope != "identity:authorize") throw new InvalidOperationException("Service scope is not configured.");
-        return Sign(new() { ["aud"] = "Identity.Internal", ["sub"] = "service:home", ["client_id"] = clientId, ["scope"] = scope }, 300);
+        if (!ServiceAuthorization.IsKnownClient(clientId) || scope != "identity:authorize") throw new InvalidOperationException("Service scope is not configured.");
+        return Sign(new() { ["aud"] = "Identity.Internal", ["sub"] = "service:" + clientId, ["client_id"] = clientId, ["scope"] = scope }, 300);
     }
     private string Sign(Dictionary<string, object> values, int lifetime)
     {

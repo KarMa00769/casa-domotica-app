@@ -3,7 +3,7 @@
   "schema": "jwt-contract.json",
   "expectedValid": true,
   "expectedShapeValid": true,
-  "description": "Illustrative user access token. Audience explicit array [Identity.Public, Home.Public]. Not a real signed JWT.",
+  "description": "Illustrative user token with all configured public audiences; not a signed credential.",
   "data": {
     "header": {
       "alg": "ES256",
@@ -12,7 +12,13 @@
     },
     "payload": {
       "iss": "Identity",
-      "aud": ["Identity.Public", "Home.Public"],
+      "aud": [
+        "Identity.Public",
+        "Home.Public",
+        "Security.Public",
+        "Notifications.Public",
+        "Assistant.Public"
+      ],
       "sub": "cccccccc-cccc-cccc-cccc-cccccccccccc",
       "sid": "dddddddd-dddd-dddd-dddd-dddddddddddd",
       "jti": "ffffffff-ffff-ffff-ffff-ffffffffffff",

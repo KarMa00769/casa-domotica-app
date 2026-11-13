@@ -66,7 +66,7 @@ builder.Services.AddOptions<JwtBearerOptions>("service").Configure<JwtTokens>((o
 {
     options.MapInboundClaims = false; options.TokenValidationParameters = Validation(signer.VerificationKey, "Identity.Internal");
 });
-builder.Services.AddAuthorization(options => options.AddPolicy("home-service", policy => policy.AddAuthenticationSchemes("service").RequireAuthenticatedUser().RequireClaim("sub", "service:home").RequireClaim("client_id", "home").RequireClaim("scope", "identity:authorize")));
+builder.Services.AddAuthorization(options => options.AddPolicy("trusted-service", policy => policy.AddAuthenticationSchemes("service").RequireAuthenticatedUser().RequireClaim("scope", "identity:authorize").RequireAssertion(context => { var client = context.User.FindFirstValue("client_id"); return ServiceAuthorization.IsKnownClient(client) && context.User.FindFirstValue("sub") == "service:" + client; })));
 var app = builder.Build();
 _ = app.Services.GetRequiredService<JwtTokens>(); // Startup fails closed without a valid signing key.
 app.Use(ContractProblems.Correlate);
@@ -111,27 +111,20 @@ app.MapGet("/api/v1/identity/me", async (ClaimsPrincipal principal, IdentityDb d
 app.MapPost("/api/v1/identity/internal/token", async (AssertionRequest request, IConfiguration configuration, JwtTokens signer, IdentityDb db, CancellationToken ct) =>
 {
     if (request.GrantType != "urn:ietf:params:oauth:grant-type:jwt-bearer" || string.IsNullOrEmpty(request.Assertion) || request.Assertion.Length > 8192) return InvalidCredentials();
-    var publicPem = configuration["Services:HomePublicKeyPem"];
-    if (string.IsNullOrWhiteSpace(publicPem)) return Results.Problem(statusCode: 503, title: "Service authentication is not configured.");
-    using var key = ECDsa.Create(); key.ImportFromPem(publicPem);
-    try
-    {
-        var parameters = Validation(new ECDsaSecurityKey(key), "Identity.TokenEndpoint"); parameters.ValidIssuer = "service:home";
-        var principal = new JwtSecurityTokenHandler { MapInboundClaims = false }.ValidateToken(request.Assertion, parameters, out var token);
-        if (token is not JwtSecurityToken jwt || principal.FindFirstValue("sub") != "service:home" || principal.FindFirstValue("client_id") != "home" || !long.TryParse(principal.FindFirstValue("iat"), out var issued) || jwt.ValidTo > DateTimeOffset.FromUnixTimeSeconds(issued).UtcDateTime.AddSeconds(60) || issued > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 10 || !Guid.TryParse(principal.FindFirstValue("jti"), out _)) return InvalidCredentials();
-        db.Assertions.Add(new() { Jti = principal.FindFirstValue("jti")!, ExpiresAt = new DateTimeOffset(jwt.ValidTo, TimeSpan.Zero) });
-        try { await db.SaveChangesAsync(ct); } catch (DbUpdateException e) when (e.InnerException is SqlException { Number: 2601 or 2627 }) { return InvalidCredentials(); }
-        return Results.Ok(new { accessToken = signer.GenerateServiceToken("home", "identity:authorize"), tokenType = "Bearer", expiresIn = 300 });
-    }
-    catch (SecurityTokenException) { return InvalidCredentials(); }
-    catch (ArgumentException) { return InvalidCredentials(); }
+    // An unverified client identifier selects an allowlisted public key; signature and all claims are then validated.
+    var assertion = new ServiceAssertionValidator(configuration).Validate(request.Assertion);
+    if (assertion is null) return InvalidCredentials();
+    db.Assertions.Add(new() { Jti = assertion.Jti, ExpiresAt = assertion.ExpiresAt });
+    try { await db.SaveChangesAsync(ct); } catch (DbUpdateException e) when (e.InnerException is SqlException { Number: 2601 or 2627 }) { return InvalidCredentials(); }
+    return Results.Ok(new { accessToken = signer.GenerateServiceToken(assertion.ClientId, "identity:authorize"), tokenType = "Bearer", expiresIn = 300 });
 }).RequireRateLimiting("authentication");
-app.MapPost("/api/v1/identity/internal/authz/check", async (AuthorizationRequest request, AuthorizeUser authorization, CancellationToken ct) =>
+app.MapPost("/api/v1/identity/internal/authz/check", async (AuthorizationRequest request, ClaimsPrincipal principal, AuthorizeUser authorization, CancellationToken ct) =>
 {
+    if (!ServiceAuthorization.CanCheck(principal.FindFirstValue("client_id"), request.Action)) return Results.Problem(statusCode: 403, title: "Service not authorized for this action.");
     var decision = await authorization.EvaluateAsync(request.UserId, request.SessionId, request.HouseId, request.Action, ct);
     if (decision != AuthorizationOutcome.Allowed) return Results.Problem(statusCode: 403, title: "Permission denied", extensions: new Dictionary<string, object?> { ["code"] = decision == AuthorizationOutcome.SessionRevoked ? "sessionRevoked" : "forbidden", ["correlationId"] = request.CorrelationId });
     return Results.Ok(new { decision = "allowed", checkedAtUtc = DateTimeOffset.UtcNow, correlationId = request.CorrelationId, userId = request.UserId, sessionId = request.SessionId, houseId = request.HouseId, action = request.Action });
-}).RequireAuthorization("home-service");
+}).RequireAuthorization("trusted-service");
 app.Run();
 
 static TokenValidationParameters Validation(SecurityKey key, string audience) => new() { ValidIssuer = "Identity", ValidAudience = audience, IssuerSigningKey = key, ValidAlgorithms = [SecurityAlgorithms.EcdsaSha256], RequireSignedTokens = true, RequireExpirationTime = true, ValidateIssuer = true, ValidateAudience = true, ValidateIssuerSigningKey = true, ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(10) };

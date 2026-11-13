@@ -124,7 +124,9 @@ def main():
             for path in publish.rglob('*'):
                 if path.is_file(): package.write(path, path.relative_to(publish))
         print('Publishing Identity application.', flush=True)
-        az('webapp', 'deploy', '--resource-group', GROUP, '--name', APP, '--src-path', str(archive), '--type', 'zip', output=False)
+        # OneDeploy can complete while the optional Linux startup tracker waits indefinitely.
+        # The explicit /ready check below verifies the actual API and SQL connection.
+        az('webapp', 'deploy', '--resource-group', GROUP, '--name', APP, '--src-path', str(archive), '--type', 'zip', '--track-status', 'false', output=False)
         endpoint = f'https://{app["defaultHostName"]}/ready'
         observed_addresses = set()
         for _ in range(12):

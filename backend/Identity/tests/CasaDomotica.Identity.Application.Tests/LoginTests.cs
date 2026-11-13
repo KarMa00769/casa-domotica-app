@@ -14,7 +14,8 @@ public sealed class LoginTests
     private sealed class Tokens : ITokenService
     {
         public int Issued;
-        public string GenerateAccessToken(Guid userId, Guid sessionId, IEnumerable<string> audiences) { Issued++; return "isolated-test-token"; }
+        public string[] Audiences = [];
+        public string GenerateAccessToken(Guid userId, Guid sessionId, IEnumerable<string> audiences) { Issued++; Audiences = audiences.ToArray(); return "isolated-test-token"; }
         public string GenerateServiceToken(string clientId, string scope) => throw new NotSupportedException();
     }
     private sealed class Clock : IDateTimeProvider { public DateTimeOffset UtcNow => DateTimeOffset.UtcNow; }
@@ -48,9 +49,10 @@ public sealed class LoginTests
     {
         var hasher = new PasswordHasher(); var sessions = new Sessions();
         var user = new User { Id = Guid.NewGuid(), Email = "test@example.test", PasswordHash = hasher.Hash("correct-application-password") };
-        var login = new Login(new Users(user), new Tokens(), new Clock(), hasher, sessions);
+        var tokens = new Tokens(); var login = new Login(new Users(user), tokens, new Clock(), hasher, sessions);
         var result = Assert.IsType<Common.Result<LoginResponse>.Success>(await login.ExecuteAsync(user.Email, "correct-application-password"));
         Assert.Equal(1, sessions.Created); Assert.Equal(64, result.Value.RefreshToken.Length); Assert.Equal(300, result.Value.ExpiresIn);
+        Assert.Equal(new[] { "Identity.Public", "Home.Public", "Security.Public", "Notifications.Public", "Assistant.Public" }, tokens.Audiences);
         Assert.NotEqual(result.Value.RefreshToken, Login.HashRefresh(result.Value.RefreshToken));
     }
     [Fact]

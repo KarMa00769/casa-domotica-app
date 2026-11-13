@@ -28,6 +28,7 @@ async function request<T>(base: string, path: string, method = 'GET', body?: unk
     if (!refresh) refresh = rotate().finally(() => { refresh = null; });
     await refresh;
   }
+  const requestVersion = sessionVersion;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 60000);
   try {
@@ -38,7 +39,7 @@ async function request<T>(base: string, path: string, method = 'GET', body?: unk
     });
     if (!response.ok) {
       const problem = await response.json().catch(() => ({}));
-      if (response.status === 401 && authenticated) { clearSession(); onExpired(); }
+      if (response.status === 401 && authenticated && requestVersion === sessionVersion) { clearSession(); onExpired(); }
       const messages: Record<number, string> = { 401: 'La sesión expiró o las credenciales no son válidas.', 403: 'No tienes permiso para esta acción.', 409: 'La operación está en conflicto. Actualiza el estado antes de continuar.', 501: 'El backend aún no implementa esta función.' };
       throw new ServiceError(messages[response.status] ?? 'El servicio no pudo completar la solicitud.', response.status, problem.correlationId, [400, 401, 403, 404, 422, 501].includes(response.status));
     }

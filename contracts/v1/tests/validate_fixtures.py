@@ -233,8 +233,8 @@ def semantic_check(path, fixture):
             errors.append("JWT header must be alg ES256, typ JWT, kid present")
         aud = payload.get("aud")
         if isinstance(aud, list):
-            if set(aud) != {"Identity.Public", "Home.Public"}:
-                errors.append("user token audience must be exactly Identity.Public and Home.Public")
+            if not {"Identity.Public", "Home.Public"}.issubset(aud) or not set(aud).issubset({"Identity.Public", "Home.Public", "Security.Public", "Notifications.Public", "Assistant.Public"}):
+                errors.append("user token must contain required audiences and only allowlisted public audiences")
         elif isinstance(aud, str):
             if aud not in ("Identity.Internal", "Identity.TokenEndpoint"):
                 errors.append("service token audience must be Identity.Internal or Identity.TokenEndpoint")
