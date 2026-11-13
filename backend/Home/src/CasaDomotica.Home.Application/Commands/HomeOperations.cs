@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using CasaDomotica.Home.Domain.Interfaces;
 namespace CasaDomotica.Home.Application.Commands;
-public sealed class HomeOperations(IHomeRuntime store, IUserAuthorizer authorizer)
+public sealed class HomeOperations(IHomeRuntime store, IUserAuthorizer authorizer, TimeProvider? clock = null)
 {
     public async Task<StoredStatus?> StatusAsync(UserContext user, Guid houseId, CancellationToken ct)
     {
@@ -12,14 +12,15 @@ public sealed class HomeOperations(IHomeRuntime store, IUserAuthorizer authorize
     }
     public async Task<StoredCommand> SendAsync(UserContext user, Guid houseId, string lightId, string type, JsonElement payload, string key, Guid correlationId, CancellationToken ct)
     {
-        if (!Guid.TryParse(key, out _) || string.IsNullOrWhiteSpace(lightId) || lightId.Length > 128 || payload.ValueKind != JsonValueKind.Object || payload.EnumerateObject().Count() != 1) throw new HomeException("invalidPayload", "Invalid command request.");
+        var requested = (clock ?? TimeProvider.System).GetUtcNow();
+        if (houseId == Guid.Empty || correlationId == Guid.Empty || !Guid.TryParse(key, out var id) || id == Guid.Empty || string.IsNullOrWhiteSpace(lightId) || lightId.Length > 128 || payload.ValueKind != JsonValueKind.Object || payload.EnumerateObject().Count() != 1) throw new HomeException("invalidPayload", "Invalid command request.");
         string normalized;
         if (type == "SetLight" && payload.TryGetProperty("on", out var on) && on.ValueKind is JsonValueKind.True or JsonValueKind.False) normalized = JsonSerializer.Serialize(new { on = on.GetBoolean() });
         else if (type == "SetLightingMode" && payload.TryGetProperty("mode", out var mode) && mode.ValueKind == JsonValueKind.String && mode.GetString() is "auto" or "manual") normalized = JsonSerializer.Serialize(new { mode = mode.GetString() });
         else throw new HomeException("invalidPayload", "Unsupported lighting command.");
         await Authorize(user, houseId, "home:control:lights", correlationId, ct);
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{lightId}\n{type}\n{normalized}")));
-        return await store.AdmitAsync(user, houseId, lightId, type, normalized, hash, key, correlationId, ct);
+        return await store.AdmitAsync(user, houseId, lightId, type, normalized, hash, key, correlationId, requested, requested.AddSeconds(30), ct);
     }
     public async Task<StoredCommand?> CommandAsync(UserContext user, string id, CancellationToken ct)
     {

@@ -9,7 +9,7 @@ public sealed class DeviceIngestion(HomeDb db, CaptureVerifier captures)
     public async Task IngestAsync(string authenticatedDeviceId, JsonElement envelope, CancellationToken ct)
     {
         var message = DeviceEvents.Parse(envelope);
-        if (message.Type == "CaptureUploaded") await captures.VerifyAsync(authenticatedDeviceId, message.Payload, ct);
+        if (message.Type == "CaptureUploaded") await captures.VerifyAsync(authenticatedDeviceId, message.Payload, message.OccurredAtUtc, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var device = await db.Devices.SingleOrDefaultAsync(x => x.DeviceId == authenticatedDeviceId && x.Enabled, ct) ?? throw new HomeException("unknownDevice", "Device is not associated with a house.");
         var prior = await db.Inbox.AsNoTracking().SingleOrDefaultAsync(x => x.EventId == message.EventId, ct);
@@ -19,19 +19,19 @@ public sealed class DeviceIngestion(HomeDb db, CaptureVerifier captures)
             await transaction.CommitAsync(ct); return;
         }
         var received = DateTimeOffset.UtcNow;
+        // A device clock may be slightly ahead; it must never extend freshness beyond server receipt.
+        var observed = message.OccurredAtUtc < received ? message.OccurredAtUtc : received;
         db.Inbox.Add(new() { EventId = message.EventId, DeviceId = authenticatedDeviceId, ReceivedAtUtc = received });
-        if (device.LastReportedAtUtc is null || message.OccurredAtUtc > device.LastReportedAtUtc) device.LastReportedAtUtc = message.OccurredAtUtc;
+        if (device.LastReportedAtUtc is null || observed > device.LastReportedAtUtc) device.LastReportedAtUtc = observed;
         string businessType;
         if (message.Type == "DeviceStateReported")
         {
             var lightId = message.Payload.GetProperty("lightId").GetString();
             var light = await db.Lights.SingleOrDefaultAsync(x => x.DeviceId == device.DeviceId && x.HouseId == device.HouseId && x.LightId == lightId, ct) ?? throw new HomeException("invalidEvent", "Light does not belong to the reporting device.");
             var snapshot = message.Payload.GetProperty("snapshot"); var revision = message.Payload.GetProperty("stateRevision").GetInt64();
-            if (light.AppliedAtUtc is not null && revision == light.StateRevision && (light.LightOn != snapshot.GetProperty("lightOn").GetBoolean() || light.LightingMode != snapshot.GetProperty("lightingMode").GetString())) throw new HomeException("invalidEvent", "A state revision cannot describe different states.");
-            if (light.AppliedAtUtc is null || revision > light.StateRevision)
-            {
-                light.StateRevision = revision; light.LightOn = snapshot.GetProperty("lightOn").GetBoolean(); light.LightingMode = snapshot.GetProperty("lightingMode").GetString(); light.AppliedAtUtc = snapshot.GetProperty("appliedAtUtc").GetDateTimeOffset();
-            }
+            LightStateProjection.Apply(light, snapshot, revision, observed);
+            // Keep the authenticated mode report associated with its actual device for security projection.
+            db.Telemetry.Add(new() { EventId = message.EventId, HouseId = device.HouseId, SensorId = device.DeviceId, Type = message.Type, PayloadJson = message.Payload.GetRawText(), OccurredAtUtc = message.OccurredAtUtc, ReceivedAtUtc = received });
             businessType = "DeviceStateChanged";
         }
         else if (message.Type == "CommandResult")
@@ -43,15 +43,12 @@ public sealed class DeviceIngestion(HomeDb db, CaptureVerifier captures)
             if (command.Status is "pending" or "unknown")
             {
                 command.Status = next; command.Active = next == "unknown"; command.ResultJson = message.Payload.GetRawText();
-                if (next == "executed")
+                if (next == "executed" && command.Type is ("SetLight" or "SetLightingMode"))
                 {
                     var snapshot = message.Payload.GetProperty("snapshot");
                     var revision = message.Payload.GetProperty("stateRevision").GetInt64();
                     var light = await db.Lights.SingleAsync(x => x.HouseId == command.HouseId && x.LightId == command.LightId, ct);
-                    if (light.AppliedAtUtc is null || revision > light.StateRevision)
-                    {
-                        light.StateRevision = revision; light.LightOn = snapshot.GetProperty("lightOn").GetBoolean(); light.LightingMode = snapshot.GetProperty("lightingMode").GetString(); light.AppliedAtUtc = snapshot.GetProperty("appliedAtUtc").GetDateTimeOffset(); light.LastCommandId = command.CommandId;
-                    }
+                    LightStateProjection.Apply(light, snapshot, revision, observed, command.CommandId);
                 }
             }
             businessType = "DeviceStateChanged";

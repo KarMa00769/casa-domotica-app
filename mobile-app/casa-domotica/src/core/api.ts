@@ -1,5 +1,5 @@
 import { saveRefreshToken, readRefreshToken, deleteRefreshToken } from './secureSession';
-import type { Command, HomeStatus, Profile, Security, SensorReading, ServiceExtensions, Session } from './models';
+import type { CapabilityResource, Command, HomeStatus, Profile, Security, SensorReading, ServiceExtensions, Session } from './models';
 
 export class ServiceError extends Error {
   constructor(message: string, public status = 0, public correlationId?: string, public definitelyNotApplied = false) { super(message); }
@@ -89,11 +89,20 @@ export const api = {
   },
   status: (houseId: string) => request<HomeStatus>(homeUrl, `/houses/${encodeURIComponent(houseId)}/status`),
   telemetry: (houseId: string) => request<SensorReading[]>(homeUrl, `/houses/${encodeURIComponent(houseId)}/telemetry`),
+  async resources(houseId: string) {
+    const values = await request<CapabilityResource[]>(homeUrl, `/houses/${encodeURIComponent(houseId)}/resources`);
+    if (!Array.isArray(values) || values.some(value => !value || typeof value.resourceId !== 'string' || !value.resourceId || !['security', 'door', 'camera'].includes(value.kind) || !Object.prototype.hasOwnProperty.call(value, 'deviceReportedAtUtc') || !Object.prototype.hasOwnProperty.call(value, 'pendingCommand') || value.deviceReportedAtUtc !== null && !Number.isFinite(Date.parse(value.deviceReportedAtUtc)) || value.pendingCommand !== null && (!value.pendingCommand?.commandId || !['pending', 'unknown'].includes(value.pendingCommand.status)))) throw new ServiceError('Los recursos recibidos no son compatibles.');
+    return values;
+  },
+  capability: (houseId: string, resourceId: string, type: 'SetSecurityMode' | 'OpenDoor' | 'CaptureImage', payload: { mode: 'armed' | 'disarmed' } | Record<string, never>, key: string) => {
+    const expiresAtUtc = new Date(Date.now() + (type === 'OpenDoor' ? 10000 : 30000)).toISOString();
+    return request<Command>(homeUrl, `/houses/${encodeURIComponent(houseId)}/resources/${encodeURIComponent(resourceId)}/commands`, 'POST', { type, payload, idempotencyKey: key, expiresAtUtc });
+  },
   async security(houseId: string) {
     let value: Security;
     try { value = await request<Security>(homeUrl, `/houses/${encodeURIComponent(houseId)}/security`); }
     catch (error) { if (error instanceof ServiceError && error.status === 404) return null; throw error; }
-    if (!value || !['armed', 'disarmed'].includes(value.mode) || !Number.isFinite(Date.parse(value.updatedAtUtc))) throw new ServiceError('El estado de seguridad recibido no es compatible.');
+    if (!value || !['armed', 'disarmed'].includes(value.mode) || !Number.isFinite(Date.parse(value.updatedAtUtc)) || !Number.isFinite(Date.parse(value.receivedAtUtc))) throw new ServiceError('El estado de seguridad recibido no es compatible.');
     return value;
   },
   async ask(houseId: string, message: string) {

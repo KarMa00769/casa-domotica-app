@@ -2,60 +2,74 @@ using System.Text.Json;
 using Azure.Identity;
 using CasaDomotica.Home.Domain.Interfaces;
 using Microsoft.Azure.Devices;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 namespace CasaDomotica.Home.Infrastructure.Runtime;
-public sealed class IoTConnection : IDisposable
+
+public interface IDeviceTransport
 {
-    public ServiceClient Client { get; }
+    Task<int> InvokeAsync(string deviceId, string methodName, string payload, CancellationToken ct);
+}
+public sealed class IoTConnection : IDeviceTransport, IDisposable
+{
+    private readonly ServiceClient _client;
     public IoTConnection(IConfiguration configuration)
     {
         var host = configuration["IoT:HostName"] ?? throw new InvalidOperationException("Configure the trusted IoT Hub hostname.");
-        Client = ServiceClient.Create(host, new DefaultAzureCredential(), TransportType.Amqp_WebSocket_Only);
+        _client = ServiceClient.Create(host, new DefaultAzureCredential(), TransportType.Amqp_WebSocket_Only);
     }
-    public void Dispose() => Client.Dispose();
+    public async Task<int> InvokeAsync(string deviceId, string methodName, string payload, CancellationToken ct)
+    {
+        var method = new CloudToDeviceMethod(methodName, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(5));
+        method.SetPayloadJson(payload);
+        return (await _client.InvokeDeviceMethodAsync(deviceId, method, ct)).Status;
+    }
+    public void Dispose() => _client.Dispose();
 }
-public sealed class DeviceDispatcher(HomeDb db, IoTConnection connection, IUserAuthorizer authorizer) : IDeviceDispatcher
+
+public interface IDispatchQueue
+{
+    Task ExpireAsync(DateTimeOffset now, CancellationToken ct);
+    Task<CommandRow?> NextAsync(DateTimeOffset now, CancellationToken ct);
+    Task<bool> HasPendingAsync(CancellationToken ct);
+    Task<bool> ClaimAsync(string id, DateTimeOffset now, CancellationToken ct);
+    Task CompleteAsync(CommandRow command, string status, string code, string reason, bool onlyIfUnclaimed, CancellationToken ct);
+}
+
+public sealed class DeviceDispatcher(IDispatchQueue queue, IDeviceTransport transport, IUserAuthorizer authorizer, TimeProvider clock) : IDeviceDispatcher
 {
     public async Task<bool> DispatchNextAsync(CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
-        var timedOut = await db.Commands.AsNoTracking().Where(x => x.Status == "pending" && x.ExpiresAtUtc < now).Take(20).ToListAsync(ct);
-        foreach (var row in timedOut)
+        var now = clock.GetUtcNow();
+        await queue.ExpireAsync(now, ct);
+        var command = await queue.NextAsync(now, ct);
+        if (command is null) return await queue.HasPendingAsync(ct);
+        var action = command.Type switch { "SetLight" or "SetLightingMode" => "home:control:lights", "SetSecurityMode" => "home:control:security", "OpenDoor" => "home:control:door", "CaptureImage" => "home:control:capture", _ => null };
+        var allowed = false;
+        try { if (action is not null) allowed = await authorizer.CheckAsync(new(command.UserId, command.SessionId), command.HouseId, action, command.CorrelationId, ct); }
+        catch (HomeException error) when (error.Code == "sessionRevoked") { }
+        if (!allowed)
         {
-            var status = row.DispatchedAtUtc is null ? "expired" : "unknown";
-            var result = Outcome(row, status, status == "expired" ? "expired" : "unknown", "The order expired without a confirmed result.");
-            await db.Commands.Where(x => x.CommandId == row.CommandId && x.Status == "pending").ExecuteUpdateAsync(update => update.SetProperty(x => x.Status, status).SetProperty(x => x.Active, status == "unknown").SetProperty(x => x.ResultJson, result), ct);
+            // A different worker may have claimed the row while authorization was in flight.
+            await queue.CompleteAsync(command, "rejected", "forbidden", "Permission was revoked before dispatch.", true, ct); return true;
         }
-        var command = await db.Commands.AsNoTracking().Where(x => x.Status == "pending" && x.DispatchedAtUtc == null && x.ExpiresAtUtc > now).OrderBy(x => x.RequestedAtUtc).FirstOrDefaultAsync(ct);
-        if (command is null) return await db.Commands.AnyAsync(x => x.Status == "pending", ct);
-        if (!await authorizer.CheckAsync(new(command.UserId, command.SessionId), command.HouseId, "home:control:lights", command.CorrelationId, ct))
+        // A successful atomic claim is the durable boundary. Never resend a claimed row.
+        if (!await queue.ClaimAsync(command.CommandId, clock.GetUtcNow(), ct)) return true;
+        ct.ThrowIfCancellationRequested();
+        if (clock.GetUtcNow() >= command.ExpiresAtUtc)
         {
-            await Complete(command.CommandId, "rejected", "forbidden", "Permission was revoked before dispatch.", ct); return true;
+            await queue.CompleteAsync(command, "expired", "expired", "The order expired before the network call.", false, ct); return true;
         }
-        // Claim durably before the network operation. Never dispatch a claimed row again after a crash.
-        var claimed = await db.Commands.Where(x => x.CommandId == command.CommandId && x.Status == "pending" && x.DispatchedAtUtc == null && x.ExpiresAtUtc > DateTimeOffset.UtcNow).ExecuteUpdateAsync(update => update.SetProperty(x => x.DispatchedAtUtc, DateTimeOffset.UtcNow), ct);
-        if (claimed == 0) return true;
         using var payload = JsonDocument.Parse(command.PayloadJson);
-        var method = new CloudToDeviceMethod(command.Type, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(5));
-        method.SetPayloadJson(JsonSerializer.Serialize(new { commandId = command.CommandId, deviceId = command.DeviceId, type = command.Type, commandSequence = command.Sequence, issuedAtUtc = command.RequestedAtUtc, expiresAtUtc = command.ExpiresAtUtc, payload = payload.RootElement }));
+        var body = JsonSerializer.Serialize(new { commandId = command.CommandId, deviceId = command.DeviceId, type = command.Type, commandSequence = command.Sequence, attemptId = command.Type == "OpenDoor" ? command.CommandId : null, issuedAtUtc = command.RequestedAtUtc, expiresAtUtc = command.ExpiresAtUtc, payload = payload.RootElement });
         try
         {
-            var result = await connection.Client.InvokeDeviceMethodAsync(command.DeviceId, method, ct);
-            // The current agent responds 202 when enqueuing; execution is reconciled only from D2C CommandResult.
-            if (result.Status is 400 or 429) await Complete(command.CommandId, "rejected", "deviceRejected", "The device did not accept the request.", ct);
-            else if (result.Status != 202) await Complete(command.CommandId, "unknown", "unknown", "The device returned an unconfirmed response.", ct);
+            var status = await transport.InvokeAsync(command.DeviceId, command.Type, body, ct);
+            // 202 is queue admission only; a D2C event must confirm execution.
+            if (status is 400 or 429) await queue.CompleteAsync(command, "rejected", "deviceRejected", "The device did not accept the request.", false, ct);
+            else if (status != 202) await queue.CompleteAsync(command, "unknown", "unknown", "The device returned an unconfirmed response.", false, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception) { await Complete(command.CommandId, "unknown", "unknown", "The IoT call ended without a confirmed outcome.", ct); }
+        catch (Exception) { await queue.CompleteAsync(command, "unknown", "unknown", "The IoT call ended without a confirmed outcome.", false, ct); }
         return true;
     }
-    private async Task Complete(string id, string status, string code, string reason, CancellationToken ct)
-    {
-        var command = await db.Commands.AsNoTracking().SingleAsync(x => x.CommandId == id, ct);
-        if (command.Status != "pending") return;
-        var result = Outcome(command, status, code, reason);
-        await db.Commands.Where(x => x.CommandId == id && x.Status == "pending").ExecuteUpdateAsync(update => update.SetProperty(x => x.Status, status).SetProperty(x => x.Active, status == "unknown").SetProperty(x => x.ResultJson, result), ct);
-    }
-    private static string Outcome(CommandRow command, string status, string code, string reason) => JsonSerializer.Serialize(new { commandId = command.CommandId, type = command.Type, status, reasonCode = code, reason, snapshot = (object?)null, stateRevision = (long?)null, correlationId = command.CorrelationId });
 }

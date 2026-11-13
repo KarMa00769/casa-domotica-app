@@ -3,17 +3,18 @@ export type Profile = { userId: string; email: string; houses: { houseId: string
 export type Session = { accessToken: string; refreshToken: string; sessionId: string; userId: string; expiresIn: number; refreshExpiresIn: number };
 export type CommandState = 'pending' | 'executed' | 'rejected' | 'expired' | 'failed' | 'unknown';
 export type Command = { commandId: string; status: CommandState; reason?: string; stateRevision?: number | null; snapshot?: { lightOn: boolean; lightingMode: 'auto' | 'manual'; source: string; appliedAtUtc: string } | null };
-export type Light = { lightId: string; lightOn: boolean; lightingMode: 'auto' | 'manual'; stateRevision: number; lastCommand: Command | null; pendingCommand?: Command | null };
+export type Light = { lightId: string; lightOn: boolean; lightingMode: 'auto' | 'manual'; stateRevision: number; stateReportedAtUtc?: string | null; lastCommand: Command | null; pendingCommand?: Command | null };
 export type HomeStatus = { houseId: string; updatedAtUtc: string; lights: Light[] };
 export type Entry = { id: string; title: string; description?: string; occurredAtUtc?: string; receivedAtUtc?: string; result?: string; type?: string; status?: string; imageUrl?: string; analysis?: string; method?: string; validUntilUtc?: string };
 export type Page = { items: Entry[]; nextCursor?: string };
 export type Filters = { type?: string; result?: string; date?: string; cursor?: string };
-export type Security = { mode: 'armed' | 'disarmed'; updatedAtUtc: string; incident?: Entry };
+export type Security = { mode: 'armed' | 'disarmed'; updatedAtUtc: string; receivedAtUtc: string; incident?: Entry };
 export type Preferences = { captures: boolean; analysis: boolean; email: boolean; verifiedEmail?: string };
 export type CameraSession = { id: string; status: 'connecting' | 'live' | 'ended' | 'failed'; streamUrl?: string; streamType?: 'hls' | 'progressive' | 'webrtc' };
 export type Enrollment = { id: string; status: 'pending' | 'acquiring' | 'completed' | 'failed' | 'cancelled'; instruction?: string; error?: string };
 export type Location = { latitude: number; longitude: number; label: string };
 export type SensorReading = { sensorId: string; name: string; value: number | boolean | string; unit?: string; occurredAtUtc: string; receivedAtUtc: string };
+export type CapabilityResource = { resourceId: string; kind: 'security' | 'door' | 'camera'; deviceReportedAtUtc: string | null; pendingCommand: Command | null };
 
 /** UI ports for services whose wire contracts are still awaiting backend agreement. */
 export interface ServiceExtensions {

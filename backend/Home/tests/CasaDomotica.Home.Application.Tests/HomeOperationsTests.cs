@@ -12,7 +12,7 @@ public sealed class HomeOperationsTests
         public Task<StoredStatus?> StatusAsync(Guid houseId, CancellationToken ct) => Task.FromResult<StoredStatus?>(null);
         public Task<StoredCommand?> FindAsync(string commandId, CancellationToken ct) => Task.FromResult<StoredCommand?>(null);
         public Task<StoredCommand?> FindByKeyAsync(Guid houseId, string key, CancellationToken ct) => Task.FromResult<StoredCommand?>(null);
-        public Task<StoredCommand> AdmitAsync(UserContext user, Guid houseId, string lightId, string type, string payloadJson, string requestHash, string key, Guid correlationId, CancellationToken ct)
+        public Task<StoredCommand> AdmitAsync(UserContext user, Guid houseId, string lightId, string type, string payloadJson, string requestHash, string key, Guid correlationId, DateTimeOffset requestedAt, DateTimeOffset expiresAt, CancellationToken ct)
         {
             Admissions++;
             return Task.FromResult(new StoredCommand("isolated-order", houseId, lightId, "isolated-device", type, payloadJson, requestHash, key, 1, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddSeconds(30), correlationId, "pending", null));

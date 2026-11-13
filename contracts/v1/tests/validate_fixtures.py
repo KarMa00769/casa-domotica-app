@@ -45,6 +45,7 @@ EXPECTED_MANIFEST = {
         "command-result/rejected-unauthorized.json",
         "command-result/session-revoked.json",
         "command-result/unknown-crash.json",
+        "device-command/capture-image.json",
         "device-command/expired.json",
         "device-command/open-door.json",
         "device-command/set-light-off.json",
@@ -53,6 +54,12 @@ EXPECTED_MANIFEST = {
         "device-command/set-lighting-mode-manual.json",
         "device-twin/legacy-lightingMode.json",
         "device-twin/valid.json",
+        "home-api/capability-request.json",
+        "home-api/capability-resource.json",
+        "home-api/capability-union-resource.json",
+        "home-api/capability-resources.json",
+        "home-api/sensor-readings.json",
+        "home-api/security-status.json",
         "home-api/command-get-pending.json",
         "home-api/command-request.json",
         "home-api/command-response-202.json",
@@ -73,6 +80,7 @@ EXPECTED_MANIFEST = {
         "jwt/service-token.json",
         "jwt/user-access-token.json",
         "negative-mutants/bad-uuid.json",
+        "negative-mutants/capture-image-missing-id.json",
         "negative-mutants/command-result-executed-missing-snapshot.json",
         "negative-mutants/command-result-executed-missing-stateRevision.json",
         "negative-mutants/command-result-executed-with-reasonCode.json",
@@ -189,7 +197,7 @@ def semantic_check(path, fixture):
             if data.get("snapshot") is not None or data.get("stateRevision") is not None:
                 errors.append(f"{status} must have null snapshot/stateRevision")
 
-    if schema == "home-command-resource.json":
+    if schema in ("home-command-resource.json", "capability-command-resource.json"):
         status = data.get("status")
         result = data.get("result")
         if status == "pending":

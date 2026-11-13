@@ -48,6 +48,9 @@ builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = 429;
     options.AddPolicy("authentication", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Service token refreshes must not consume the login and logout budget, even
+    // when Azure's reverse proxy presents both requests from the same address.
+    options.AddPolicy("service-authentication", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, _ => {})
@@ -117,7 +120,7 @@ app.MapPost("/api/v1/identity/internal/token", async (AssertionRequest request, 
     db.Assertions.Add(new() { Jti = assertion.Jti, ExpiresAt = assertion.ExpiresAt });
     try { await db.SaveChangesAsync(ct); } catch (DbUpdateException e) when (e.InnerException is SqlException { Number: 2601 or 2627 }) { return InvalidCredentials(); }
     return Results.Ok(new { accessToken = signer.GenerateServiceToken(assertion.ClientId, "identity:authorize"), tokenType = "Bearer", expiresIn = 300 });
-}).RequireRateLimiting("authentication");
+}).RequireRateLimiting("service-authentication");
 app.MapPost("/api/v1/identity/internal/authz/check", async (AuthorizationRequest request, ClaimsPrincipal principal, AuthorizeUser authorization, CancellationToken ct) =>
 {
     if (!ServiceAuthorization.CanCheck(principal.FindFirstValue("client_id"), request.Action)) return Results.Problem(statusCode: 403, title: "Service not authorized for this action.");

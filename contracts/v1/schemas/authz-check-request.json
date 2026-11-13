@@ -27,6 +27,7 @@
         "home:control:lights",
         "home:control:security",
         "home:control:door",
+        "home:control:capture",
         "security:read",
         "security:manage",
         "notifications:read",

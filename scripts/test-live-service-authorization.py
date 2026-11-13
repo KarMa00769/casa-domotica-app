@@ -52,6 +52,10 @@ def main():
                 request = {'userId':account['userId'],'sessionId':session['sessionId'],'houseId':account['houseId'],'action':action,'correlationId':str(uuid.uuid4())}
                 status, decision = identity.call('/internal/authz/check','POST',request,token['accessToken'])
                 assert status == 200 and decision.get('decision') == 'allowed', f'{client} authorization returned {status}'
+                if client == 'home':
+                    request['action'] = 'home:control:capture'
+                    status, decision = identity.call('/internal/authz/check','POST',request,token['accessToken'])
+                    assert status == 200 and decision.get('decision') == 'allowed', f'Capture authorization returned {status}'
                 request['action'] = 'security:manage' if client != 'security' else 'notifications:manage'
                 status, _ = identity.call('/internal/authz/check','POST',request,token['accessToken'])
                 assert status == 403, f'{client} cross-service action returned {status}'

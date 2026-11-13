@@ -72,3 +72,20 @@ it('clears the current session and reports expiration after a protected request 
   expect(expired).toHaveBeenCalledTimes(1);
   setExpiryHandler(() => {});
 });
+it('sends a short-lived door request without choosing a device or pulse', async () => {
+  await login(); fetchMock.mockResolvedValueOnce(response({ commandId: 'order', status: 'pending' }, 202));
+  const before = Date.now();
+  await api.capability('house', 'door', 'OpenDoor', {}, 'key');
+  const call = fetchMock.mock.calls[2];
+  const body = JSON.parse(call[1].body);
+  expect(call[0]).toBe('https://home.example/api/v1/houses/house/resources/door/commands');
+  expect(body.payload).toEqual({});
+  expect(body.idempotencyKey).toBe('key');
+  expect(Date.parse(body.expiresAtUtc)).toBeGreaterThanOrEqual(before + 10000);
+  expect(Date.parse(body.expiresAtUtc)).toBeLessThanOrEqual(Date.now() + 10000);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+it('rejects incompatible resource data instead of enabling a control', async () => {
+  await login(); fetchMock.mockResolvedValueOnce(response([{ resourceId: 'door', kind: 'unexpected', deviceReportedAtUtc: null, pendingCommand: null }]));
+  await expect(api.resources('house')).rejects.toThrow('Los recursos recibidos no son compatibles.');
+});

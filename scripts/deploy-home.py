@@ -176,7 +176,9 @@ def main():
             for path in publish.rglob('*'):
                 if path.is_file(): package.write(path, path.relative_to(publish))
         print('Publishing Home application.', flush=True)
-        az('webapp', 'deploy', '--resource-group', GROUP, '--name', APP, '--src-path', str(archive), '--type', 'zip', output=False)
+        # Azure's Linux startup tracker can continue waiting after OneDeploy has succeeded;
+        # the /ready loop below checks the live API and SQL connection instead.
+        az('webapp', 'deploy', '--resource-group', GROUP, '--name', APP, '--src-path', str(archive), '--type', 'zip', '--track-status', 'false', output=False)
         endpoint = f'https://{app["defaultHostName"]}/ready'
         observed_addresses = set()
         for _ in range(12):

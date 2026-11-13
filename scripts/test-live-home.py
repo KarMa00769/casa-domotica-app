@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
+import uuid
 
 root = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('identity_checks', root / 'scripts/test-live-identity.py')
@@ -15,17 +17,25 @@ base = 'https://i9n-home-karma26.azurewebsites.net/api/v1'
 def get(path, token=None):
     headers = {'Accept': 'application/json'}
     if token: headers['Authorization'] = 'Bearer ' + token
-    revoked = False
     try:
         with urllib.request.urlopen(urllib.request.Request(base + path, headers=headers), timeout=90) as response:
             return response.status, json.loads(response.read())
     except urllib.error.HTTPError as error:
         return error.code, None
 
+def post(path, body, token):
+    headers = {'Accept': 'application/json', 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token}
+    request = urllib.request.Request(base + path, data=json.dumps(body).encode(), headers=headers, method='POST')
+    try:
+        with urllib.request.urlopen(request, timeout=90) as response:
+            content = response.read(); return response.status, json.loads(content) if content else None
+    except urllib.error.HTTPError as error: return error.code, None
+
 def main():
     account = json.loads((root / 'secrets/admin-bootstrap.json').read_text())
     status, session = identity.call('/auth/login', 'POST', {'email': account['email'], 'password': account['password']})
     assert status == 200, f'Login returned {status}'
+    revoked = False
     try:
         path = f'/houses/{account["houseId"]}/telemetry'
         assert get(path)[0] == 401, 'Unauthenticated telemetry must be denied'
@@ -38,6 +48,17 @@ def main():
         status, state = get(security_path, session['accessToken'])
         assert status == 404 or status == 200 and state.get('mode') in ('armed', 'disarmed'), f'Security returned {status}'
         print('Security state is authorized and reflects a real report when available.')
+        resources = f'/houses/{account["houseId"]}/resources'
+        assert get(resources)[0] == 401, 'Unauthenticated resource listing must be denied'
+        status, items = get(resources, session['accessToken'])
+        assert status == 200 and isinstance(items, list), f'Resource listing returned {status}'
+        assert get(f'/houses/{uuid.uuid4()}/resources', session['accessToken'])[0] == 403, 'Other house must be denied'
+        missing = str(uuid.uuid4()); key = str(uuid.uuid4())
+        body = {'type':'OpenDoor','payload':{},'idempotencyKey':key,'expiresAtUtc':(datetime.now(timezone.utc)+timedelta(seconds=10)).isoformat()}
+        status, _ = post(f'/houses/{account["houseId"]}/resources/{missing}/commands', body, session['accessToken'])
+        assert status == 404, f'Unknown resource returned {status}'
+        assert get(f'/houses/{account["houseId"]}/commands/by-key/{key}', session['accessToken'])[0] == 404, 'Unknown resource must never create an order'
+        print(f'Authorized resources returned {len(items)} mappings; another house and an unknown device were rejected without an order.')
         status, _ = identity.call('/auth/logout', 'POST', {'refreshToken': session['refreshToken']}, session['accessToken'])
         assert status == 204, f'Logout returned {status}'
         revoked = True

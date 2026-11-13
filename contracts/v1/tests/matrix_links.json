@@ -191,6 +191,68 @@
       "status": 200,
       "schema": "home-command-resource.json",
       "fixture": "home-api/command-response-applied.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/resources",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "capability-resources.json",
+      "fixture": "home-api/capability-resources.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/resources/{resourceId}/commands",
+      "method": "post",
+      "direction": "request",
+      "security": "userBearerAuth",
+      "schema": "capability-command-request.json",
+      "fixture": "home-api/capability-request.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/resources/{resourceId}/commands",
+      "method": "post",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 202,
+      "schema": "home-command-response.json",
+      "fixture": "home-api/command-response-202.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/resources/{resourceId}/commands",
+      "method": "post",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "capability-command-resource.json",
+      "fixture": "home-api/capability-resource.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/commands/by-key/{key}",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "home-command-resource.json",
+      "fixture": "home-api/capability-union-resource.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/telemetry",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "home-telemetry.json",
+      "fixture": "home-api/sensor-readings.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/security",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "home-security-status.json",
+      "fixture": "home-api/security-status.json"
     }
   ]
 }
