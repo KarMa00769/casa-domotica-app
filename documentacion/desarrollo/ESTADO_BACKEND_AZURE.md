@@ -2,6 +2,14 @@
 
 Plan vigente: [PLAN_MAESTRO_ETAPAS.md](PLAN_MAESTRO_ETAPAS.md). Este archivo conserva evidencia histórica; los apartados posteriores pueden actualizar estados anteriores. La preparación del plan maestro no cierra ninguna etapa.
 
+## Etapa 0 — completada, 13 de noviembre de 2026
+
+- Se respaldaron los cambios pertinentes de backend, contratos, app, scripts y plan en el repositorio privado `KarMa00769/casa-domotica-app`; commit de código `f1dbef024e005c5cc7b57d71d28d6a9ae2fa1ca1`. El `main` remoto se verificó después del push. La carpeta original conserva sus cambios locales.
+- Se revisaron 104 archivos preparados para el commit contra claves privadas y patrones comunes de credenciales; no aparecieron coincidencias. `.env.local`, `secrets/`, dependencias, binarios generados e imágenes de VM quedaron fuera. Esta revisión por patrones no garantiza detectar todos los tipos de secreto.
+- Consulta de Azure CLI: suscripción Azure for Students habilitada; referencias de Key Vault de Identidad resueltas. Comprobación HTTP: `/health` de Identidad 200 en 0,36 s, Casa 200 en 28,59 s y Asistente 200 en 27,17 s. `/ready` de Casa 200 en 29,65 s e Identidad 200 en 12,59 s después de un intento que agotó 30 s. Los timeouts anteriores de 15 s no bastaron para estas respuestas lentas; se observó latencia, sin demostrar su causa exacta. Repetir con límite adecuado y revisar logs si persiste.
+- Reproducción: `az account show`, `python3 scripts/inspect-identity.py`, solicitudes HTTPS `/health` y `/ready` con límites de al menos 90 s para dependencias SQL, y `git ls-remote origin refs/heads/main` desde la copia del repositorio. Asistente tiene `/health`; no hay `/ready` para SQL porque no posee base propia. Estos checks no prueban funciones de negocio ni hardware.
+- Reversión: el commit anterior `bb58b5632537259417b43afbf0bf93ee7dea3401` permanece en la historia; recuperar mediante una nueva reversión revisada, sin reescribir el historial remoto. Documentación de cierre puede estar en un commit posterior al de código.
+
 Actualizado durante la ejecución iniciada el 12 de noviembre de 2026 (13 de noviembre UTC). No equivale a una entrega final de toda la plataforma.
 
 ## Identidad
