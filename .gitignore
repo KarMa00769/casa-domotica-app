@@ -65,3 +65,10 @@ VM-images/
 # Test artifacts
 coverage/
 .nyc_output/
+
+# Public mobile configuration template
+!mobile-app/casa-domotica/.env.example
+
+# Python build caches
+__pycache__/
+*.pyc

@@ -1,12 +1,15 @@
 {
   "version": "2.0",
-  "logging": {
-    "applicationInsights": {
-      "samplingSettings": {
-        "isEnabled": true,
-        "excludedTypes": "Request"
-      }
+  "extensions": {
+    "eventHubs": {
+      "maxEventBatchSize": 10,
+      "prefetchCount": 20,
+      "batchCheckpointFrequency": 1,
+      "initialOffsetOptions": { "type": "fromEnd" }
     }
   },
-  "functionTimeout": "00:05:00"
+  "logging": {
+    "logLevel": { "default": "Warning", "Function.IngestIoTEvents": "Information" },
+    "applicationInsights": { "samplingSettings": { "isEnabled": true } }
+  }
 }

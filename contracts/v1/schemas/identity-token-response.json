@@ -9,7 +9,7 @@
     "accessToken": { "type": "string" },
     "refreshToken": { "type": "string" },
     "expiresIn": { "type": "integer", "const": 300 },
-    "refreshExpiresIn": { "type": "integer", "const": 604800 },
+    "refreshExpiresIn": { "type": "integer", "minimum": 0, "maximum": 604800, "description": "Remaining lifetime of the fixed seven-day session family." },
     "sessionId": { "$ref": "common.json#/$defs/uuid" },
     "userId": { "$ref": "common.json#/$defs/uuid" }
   },

@@ -1,0 +1,106 @@
+import { saveRefreshToken, readRefreshToken, deleteRefreshToken } from './secureSession';
+import type { Command, HomeStatus, Profile, Security, SensorReading, ServiceExtensions, Session } from './models';
+
+export class ServiceError extends Error {
+  constructor(message: string, public status = 0, public correlationId?: string, public definitelyNotApplied = false) { super(message); }
+}
+export const missingService = () => new ServiceError('Este servicio todavía no está conectado.', 0, undefined, true);
+const identityUrl = process.env.EXPO_PUBLIC_IDENTITY_URL ?? '';
+const homeUrl = process.env.EXPO_PUBLIC_HOME_URL ?? '';
+const assistantUrl = process.env.EXPO_PUBLIC_ASSISTANT_URL ?? '';
+let session: Session | null = null;
+let sessionVersion = 0;
+let expiresAt = 0;
+let refresh: Promise<void> | null = null;
+let onExpired = () => {};
+let extensions: ServiceExtensions | null = null;
+export function configureExtensions(value: ServiceExtensions) { extensions = value; }
+export function services(): ServiceExtensions { if (!extensions) throw missingService(); return extensions; }
+export function requestService<T>(baseUrl: string, path: string, method = 'GET', body?: unknown) { return request<T>(baseUrl, path, method, body); }
+export function setExpiryHandler(handler: () => void) { onExpired = handler; }
+export function clearSession() { sessionVersion++; session = null; expiresAt = 0; void deleteRefreshToken().catch(() => {}); }
+export function hasSession() { return session !== null; }
+
+async function request<T>(base: string, path: string, method = 'GET', body?: unknown, authenticated = true): Promise<T> {
+  if (!base) throw new ServiceError('Falta configurar la dirección del servicio.', 0, undefined, true);
+  if (authenticated && !session) throw new ServiceError('Inicia sesión para consultar tu casa.', 401, undefined, true);
+  if (authenticated && Date.now() >= expiresAt) {
+    if (!refresh) refresh = rotate().finally(() => { refresh = null; });
+    await refresh;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
+  try {
+    const response = await fetch(`${base.replace(/\/$/, '')}/api/v1${path}`, {
+      method, signal: controller.signal,
+      headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(authenticated ? { Authorization: `Bearer ${session?.accessToken}` } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (!response.ok) {
+      const problem = await response.json().catch(() => ({}));
+      if (response.status === 401 && authenticated) { clearSession(); onExpired(); }
+      const messages: Record<number, string> = { 401: 'La sesión expiró o las credenciales no son válidas.', 403: 'No tienes permiso para esta acción.', 409: 'La operación está en conflicto. Actualiza el estado antes de continuar.', 501: 'El backend aún no implementa esta función.' };
+      throw new ServiceError(messages[response.status] ?? 'El servicio no pudo completar la solicitud.', response.status, problem.correlationId, [400, 401, 403, 404, 422, 501].includes(response.status));
+    }
+    if (response.status === 204) return undefined as T;
+    return await response.json() as T;
+  } catch (error) {
+    if (error instanceof ServiceError) throw error;
+    throw new ServiceError(method === 'GET' ? 'No se pudo consultar el servicio. Revisa tu conexión.' : 'No se pudo confirmar el resultado. Consulta el estado antes de volver a solicitar la acción.');
+  } finally { clearTimeout(timeout); }
+}
+async function acceptSession(value: Session, expectedVersion = sessionVersion) {
+  if (expectedVersion !== sessionVersion) throw new ServiceError('La sesión cambió durante la solicitud.', 401);
+  if (!value.accessToken || !value.refreshToken || !Number.isFinite(value.expiresIn)) throw new ServiceError('Respuesta de sesión incompatible.');
+  await saveRefreshToken(value.refreshToken);
+  if (expectedVersion !== sessionVersion) throw new ServiceError('La sesión cambió durante la solicitud.', 401);
+  session = value; expiresAt = Date.now() + value.expiresIn * 1000 - 10000;
+}
+async function rotate() {
+  const previous = session;
+  const expectedVersion = sessionVersion;
+  if (!previous) throw new ServiceError('Inicia sesión.', 401);
+  try { await acceptSession(await request<Session>(identityUrl, '/identity/auth/refresh', 'POST', { refreshToken: previous.refreshToken }, false), expectedVersion); }
+  catch (error) { if (sessionVersion === expectedVersion) { clearSession(); onExpired(); } throw error; }
+}
+export const api = {
+  async restore() {
+    const expectedVersion = sessionVersion;
+    const token = await readRefreshToken();
+    if (!token || expectedVersion !== sessionVersion) return null;
+    try { await acceptSession(await request<Session>(identityUrl, '/identity/auth/refresh', 'POST', { refreshToken: token }, false), expectedVersion); return await api.me(); }
+    catch (error) { clearSession(); throw error; }
+  },
+  async login(email: string, password: string) {
+    const expectedVersion = sessionVersion;
+    await acceptSession(await request<Session>(identityUrl, '/identity/auth/login', 'POST', { email, password }, false), expectedVersion);
+    try { return await api.me(); } catch (error) { clearSession(); throw error; }
+  },
+  async me() {
+    const value = await request<Profile>(identityUrl, '/identity/me');
+    if (!value.userId || !value.email || !Array.isArray(value.houses) || value.houses.some(house => !house.houseId || !['admin', 'resident'].includes(house.role))) throw new ServiceError('Perfil recibido incompatible.');
+    return value;
+  },
+  async logout() {
+    const previous = session;
+    try { if (previous) await request(identityUrl, '/identity/auth/logout', 'POST', { refreshToken: previous.refreshToken }); }
+    finally { sessionVersion++; session = null; expiresAt = 0; await deleteRefreshToken(); }
+  },
+  status: (houseId: string) => request<HomeStatus>(homeUrl, `/houses/${encodeURIComponent(houseId)}/status`),
+  telemetry: (houseId: string) => request<SensorReading[]>(homeUrl, `/houses/${encodeURIComponent(houseId)}/telemetry`),
+  async security(houseId: string) {
+    let value: Security;
+    try { value = await request<Security>(homeUrl, `/houses/${encodeURIComponent(houseId)}/security`); }
+    catch (error) { if (error instanceof ServiceError && error.status === 404) return null; throw error; }
+    if (!value || !['armed', 'disarmed'].includes(value.mode) || !Number.isFinite(Date.parse(value.updatedAtUtc))) throw new ServiceError('El estado de seguridad recibido no es compatible.');
+    return value;
+  },
+  async ask(houseId: string, message: string) {
+    const value = await request<{ text: string; updatedAtUtc: string | null }>(assistantUrl, `/assistant/houses/${encodeURIComponent(houseId)}/ask`, 'POST', { message });
+    if (!value || typeof value.text !== 'string' || !value.text.trim() || value.updatedAtUtc !== null && !Number.isFinite(Date.parse(value.updatedAtUtc))) throw new ServiceError('La respuesta del asistente no es compatible.');
+    return { text: value.text, updatedAtUtc: value.updatedAtUtc ?? undefined };
+  },
+  light: (houseId: string, lightId: string, type: 'SetLight' | 'SetLightingMode', payload: { on: boolean } | { mode: 'manual' | 'auto' }, key: string) => request<Command>(homeUrl, `/houses/${encodeURIComponent(houseId)}/lights/${encodeURIComponent(lightId)}/commands`, 'POST', { type, payload, idempotencyKey: key }),
+  command: (id: string) => request<Command>(homeUrl, `/commands/${encodeURIComponent(id)}`),
+  commandByKey: (houseId: string, key: string) => request<Command>(homeUrl, `/houses/${encodeURIComponent(houseId)}/commands/by-key/${encodeURIComponent(key)}`),
+};

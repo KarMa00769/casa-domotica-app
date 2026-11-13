@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Verify authorized Home reads against the real account without creating telemetry."""
+import importlib.util
+import json
+from pathlib import Path
+import urllib.error
+import urllib.request
+
+root = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('identity_checks', root / 'scripts/test-live-identity.py')
+identity = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(identity)
+base = 'https://i9n-home-karma26.azurewebsites.net/api/v1'
+
+def get(path, token=None):
+    headers = {'Accept': 'application/json'}
+    if token: headers['Authorization'] = 'Bearer ' + token
+    revoked = False
+    try:
+        with urllib.request.urlopen(urllib.request.Request(base + path, headers=headers), timeout=90) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, None
+
+def main():
+    account = json.loads((root / 'secrets/admin-bootstrap.json').read_text())
+    status, session = identity.call('/auth/login', 'POST', {'email': account['email'], 'password': account['password']})
+    assert status == 200, f'Login returned {status}'
+    try:
+        path = f'/houses/{account["houseId"]}/telemetry'
+        assert get(path)[0] == 401, 'Unauthenticated telemetry must be denied'
+        status, readings = get(path, session['accessToken'])
+        assert status == 200 and isinstance(readings, list), f'Telemetry returned {status}'
+        assert all({'sensorId', 'value', 'occurredAtUtc', 'receivedAtUtc'} <= item.keys() for item in readings)
+        print(f'Authenticated telemetry returned {len(readings)} real readings; unauthenticated request rejected.')
+        security_path = f'/houses/{account["houseId"]}/security'
+        assert get(security_path)[0] == 401, 'Unauthenticated security must be denied'
+        status, state = get(security_path, session['accessToken'])
+        assert status == 404 or status == 200 and state.get('mode') in ('armed', 'disarmed'), f'Security returned {status}'
+        print('Security state is authorized and reflects a real report when available.')
+        status, _ = identity.call('/auth/logout', 'POST', {'refreshToken': session['refreshToken']}, session['accessToken'])
+        assert status == 204, f'Logout returned {status}'
+        revoked = True
+        assert get(path, session['accessToken'])[0] == 401, 'Revoked session must be denied by Home'
+        print('Home rejected the revoked session.')
+    finally:
+        if not revoked:
+            identity.call('/auth/logout', 'POST', {'refreshToken': session['refreshToken']}, session['accessToken'])
+
+if __name__ == '__main__':
+    try: main()
+    except Exception as error:
+        print('Home live check failed:', type(error).__name__, str(error) if isinstance(error, AssertionError) else 'See service diagnostics.')
+        raise SystemExit(1)

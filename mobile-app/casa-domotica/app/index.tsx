@@ -1,5 +1,2 @@
-import { HomeScreen } from '../src/features/home/screens/HomeScreen';
-
-export default function Index() {
-  return <HomeScreen />;
-}
+import { AppScreen } from '../src/features/app/AppScreen';
+export default function Index() { return <AppScreen />; }
