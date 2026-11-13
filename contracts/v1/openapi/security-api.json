@@ -1,0 +1,330 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Casa Domótica Security API",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5004/api/v1"
+    }
+  ],
+  "paths": {
+    "/security/houses/{houseId}/mode": {
+      "get": {
+        "summary": "Current confirmed mode for the associated controller",
+        "security": [
+          {
+            "userBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/security-mode.json"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter or cursor."
+          },
+          "401": {
+            "description": "Missing, invalid or revoked session."
+          },
+          "403": {
+            "description": "No house permission."
+          },
+          "404": {
+            "description": "No matching record or device report."
+          },
+          "503": {
+            "description": "Required service unavailable."
+          }
+        }
+      }
+    },
+    "/security/houses/{houseId}/activity": {
+      "get": {
+        "summary": "House activity, newest first",
+        "security": [
+          {
+            "userBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "result",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/security-page.json"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter or cursor."
+          },
+          "401": {
+            "description": "Missing, invalid or revoked session."
+          },
+          "403": {
+            "description": "No house permission."
+          },
+          "404": {
+            "description": "No matching record or device report."
+          },
+          "503": {
+            "description": "Required service unavailable."
+          }
+        }
+      }
+    },
+    "/security/houses/{houseId}/activity/{eventId}": {
+      "get": {
+        "summary": "Activity detail",
+        "security": [
+          {
+            "userBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/security-entry.json"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter or cursor."
+          },
+          "401": {
+            "description": "Missing, invalid or revoked session."
+          },
+          "403": {
+            "description": "No house permission."
+          },
+          "404": {
+            "description": "No matching record or device report."
+          },
+          "503": {
+            "description": "Required service unavailable."
+          }
+        }
+      }
+    },
+    "/security/houses/{houseId}/incidents": {
+      "get": {
+        "summary": "House incidents, newest first",
+        "security": [
+          {
+            "userBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/security-page.json"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter or cursor."
+          },
+          "401": {
+            "description": "Missing, invalid or revoked session."
+          },
+          "403": {
+            "description": "No house permission."
+          },
+          "404": {
+            "description": "No matching record or device report."
+          },
+          "503": {
+            "description": "Required service unavailable."
+          }
+        }
+      }
+    },
+    "/security/houses/{houseId}/incidents/{eventId}": {
+      "get": {
+        "summary": "Incident detail",
+        "security": [
+          {
+            "userBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/security-entry.json"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter or cursor."
+          },
+          "401": {
+            "description": "Missing, invalid or revoked session."
+          },
+          "403": {
+            "description": "No house permission."
+          },
+          "404": {
+            "description": "No matching record or device report."
+          },
+          "503": {
+            "description": "Required service unavailable."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "userBearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  }
+}

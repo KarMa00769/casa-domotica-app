@@ -1,5 +1,5 @@
 import { saveRefreshToken, readRefreshToken, deleteRefreshToken } from './secureSession';
-import type { CapabilityResource, Command, HomeStatus, Profile, Security, SensorReading, ServiceExtensions, Session } from './models';
+import type { CapabilityResource, Command, Entry, Filters, HomeStatus, Page, Profile, Security, SensorReading, ServiceExtensions, Session } from './models';
 
 export class ServiceError extends Error {
   constructor(message: string, public status = 0, public correlationId?: string, public definitelyNotApplied = false) { super(message); }
@@ -7,6 +7,7 @@ export class ServiceError extends Error {
 export const missingService = () => new ServiceError('Este servicio todavía no está conectado.', 0, undefined, true);
 const identityUrl = process.env.EXPO_PUBLIC_IDENTITY_URL ?? '';
 const homeUrl = process.env.EXPO_PUBLIC_HOME_URL ?? '';
+const securityUrl = process.env.EXPO_PUBLIC_SECURITY_URL ?? '';
 const assistantUrl = process.env.EXPO_PUBLIC_ASSISTANT_URL ?? '';
 let session: Session | null = null;
 let sessionVersion = 0;
@@ -100,9 +101,22 @@ export const api = {
   },
   async security(houseId: string) {
     let value: Security;
-    try { value = await request<Security>(homeUrl, `/houses/${encodeURIComponent(houseId)}/security`); }
+    try { value = await request<Security>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/mode`); }
     catch (error) { if (error instanceof ServiceError && error.status === 404) return null; throw error; }
     if (!value || !['armed', 'disarmed'].includes(value.mode) || !Number.isFinite(Date.parse(value.updatedAtUtc)) || !Number.isFinite(Date.parse(value.receivedAtUtc))) throw new ServiceError('El estado de seguridad recibido no es compatible.');
+    return value;
+  },
+  async securityList(houseId: string, kind: 'activity' | 'access' | 'incidents', filters: Filters = {}): Promise<Page> {
+    const params = { ...filters, ...(kind === 'access' ? { type: 'access' } : {}) };
+    const query = Object.entries(params).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && !!entry[1]).map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&');
+    const path = kind === 'incidents' ? 'incidents' : 'activity';
+    const value = await request<{ items: Entry[]; nextCursor: string | null }>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/${path}${query ? `?${query}` : ''}`);
+    if (!value || !Array.isArray(value.items) || value.items.some(item => !item || typeof item.id !== 'string' || typeof item.title !== 'string') || value.nextCursor !== null && typeof value.nextCursor !== 'string') throw new ServiceError('La actividad recibida no es compatible.');
+    return { items: value.items, nextCursor: value.nextCursor ?? undefined };
+  },
+  async securityDetail(houseId: string, kind: 'activity' | 'incidents', id: string): Promise<Entry> {
+    const value = await request<Entry>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/${kind}/${encodeURIComponent(id)}`);
+    if (!value || typeof value.id !== 'string' || typeof value.title !== 'string') throw new ServiceError('El detalle recibido no es compatible.');
     return value;
   },
   async ask(houseId: string, message: string) {

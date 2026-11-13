@@ -63,7 +63,11 @@ public sealed class DeviceIngestion(HomeDb db, CaptureVerifier captures)
             db.Telemetry.Add(new() { EventId = message.EventId, HouseId = device.HouseId, SensorId = device.DeviceId, Type = message.Type, PayloadJson = message.Payload.GetRawText(), OccurredAtUtc = message.OccurredAtUtc, ReceivedAtUtc = received });
             businessType = message.Type == "CaptureUploaded" ? "CaptureAvailable" : message.Type;
         }
-        var body = JsonSerializer.Serialize(new { schemaVersion = 1, type = businessType, eventId = message.EventId, correlationId = message.CorrelationId, houseId = device.HouseId, sourceDeviceId = device.DeviceId, occurredAtUtc = message.OccurredAtUtc, receivedAtUtc = received, payload = message.Payload });
+        // Only a uniquely configured security controller can update the effective
+        // mode in the Security projection. Ambiguous configuration fails closed.
+        var controllers = await db.Resources.AsNoTracking().Where(x => x.HouseId == device.HouseId && x.Enabled && x.Kind == "security").Select(x => x.DeviceId).Take(2).ToListAsync(ct);
+        var isSecurityController = controllers.Count == 1 && controllers[0] == device.DeviceId;
+        var body = JsonSerializer.Serialize(new { schemaVersion = 1, type = businessType, eventId = message.EventId, correlationId = message.CorrelationId, houseId = device.HouseId, sourceDeviceId = device.DeviceId, occurredAtUtc = message.OccurredAtUtc, receivedAtUtc = received, isSecurityController, payload = message.Payload });
         db.Outbox.Add(new() { EventId = message.EventId, Type = businessType, BodyJson = body, CreatedAtUtc = received });
         await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
     }

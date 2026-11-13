@@ -253,6 +253,51 @@
       "status": 200,
       "schema": "home-security-status.json",
       "fixture": "home-api/security-status.json"
+    },
+    {
+      "apiPath": "/security/houses/{houseId}/mode",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "security-mode.json",
+      "fixture": "security/mode.json"
+    },
+    {
+      "apiPath": "/security/houses/{houseId}/activity",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "security-page.json",
+      "fixture": "security/page.json"
+    },
+    {
+      "apiPath": "/security/houses/{houseId}/activity/{eventId}",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "security-entry.json",
+      "fixture": "security/activity.json"
+    },
+    {
+      "apiPath": "/security/houses/{houseId}/incidents",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "security-page.json",
+      "fixture": "security/page.json"
+    },
+    {
+      "apiPath": "/security/houses/{houseId}/incidents/{eventId}",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "security-entry.json",
+      "fixture": "security/activity.json"
     }
   ]
 }

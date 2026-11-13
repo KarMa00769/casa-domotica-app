@@ -97,7 +97,12 @@ public sealed class RuntimePersistenceTests
         await ingest.IngestAsync("test-device", first, default); db.ChangeTracker.Clear();
         await ingest.IngestAsync("test-device", first, default); db.ChangeTracker.Clear();
         Assert.Equal(1, await db.Inbox.CountAsync()); Assert.Equal(1, await db.Outbox.CountAsync()); Assert.Equal(1, await db.Telemetry.CountAsync());
+        using (var emitted = JsonDocument.Parse((await db.Outbox.SingleAsync()).BodyJson)) Assert.True(emitted.RootElement.GetProperty("isSecurityController").GetBoolean());
+        db.Resources.Add(new ResourceRow { HouseId = house, ResourceId = "security-other", DeviceId = "test-device", DeviceResourceId = "other", Kind = "security" });
+        await db.SaveChangesAsync(); db.ChangeTracker.Clear();
         await ingest.IngestAsync("test-device", Event(Guid.NewGuid(), 2, false, now.AddSeconds(1)), default); db.ChangeTracker.Clear();
+        var outbox = await db.Outbox.ToListAsync();
+        Assert.Contains(outbox, row => !JsonDocument.Parse(row.BodyJson).RootElement.GetProperty("isSecurityController").GetBoolean());
         var light = await db.Lights.SingleAsync();
         Assert.Equal(3, light.StateRevision); Assert.True(light.LightOn); Assert.Equal(now, light.StateReportedAtUtc);
     }

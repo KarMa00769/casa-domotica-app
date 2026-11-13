@@ -28,6 +28,10 @@ UUID_RE = re.compile(
 EXPECTED_MANIFEST = {
     "version": "1.0.0",
     "fixtures": [
+        "security/activity.json",
+        "security/page.json",
+        "security/mode.json",
+        "security/event.json",
         "authz/check-request.json",
         "authz/check-response-denied.json",
         "authz/check-response-granted.json",

@@ -1,6 +1,7 @@
 jest.mock('../src/core/secureSession', () => ({ saveRefreshToken: jest.fn(), readRefreshToken: jest.fn(), deleteRefreshToken: jest.fn().mockResolvedValue(undefined) }));
 process.env.EXPO_PUBLIC_IDENTITY_URL = 'https://identity.example';
 process.env.EXPO_PUBLIC_HOME_URL = 'https://home.example';
+process.env.EXPO_PUBLIC_SECURITY_URL = 'https://security.example';
 // Controlled responses are confined to tests, never shipped as app data.
 const { api, clearSession, hasSession, setExpiryHandler } = require('../src/core/api') as typeof import('../src/core/api');
 const fetchMock = jest.fn();
@@ -48,6 +49,16 @@ it('does not display an invalid security mode as disarmed', async () => {
 it('leaves security unknown when no report exists', async () => {
   await login(); fetchMock.mockResolvedValueOnce(response({}, 404));
   await expect(api.security('house')).resolves.toBeNull();
+});
+it('loads access history from Security with the house scope and no invented entries', async () => {
+  await login(); fetchMock.mockResolvedValueOnce(response({ items: [], nextCursor: null }));
+  await expect(api.securityList('house', 'access')).resolves.toEqual({ items: [], nextCursor: undefined });
+  expect(fetchMock.mock.calls[2][0]).toBe('https://security.example/api/v1/security/houses/house/activity?type=access');
+  expect(fetchMock.mock.calls[2][1].headers.Authorization).toBe('Bearer test-access');
+});
+it('rejects malformed security history', async () => {
+  await login(); fetchMock.mockResolvedValueOnce(response({ items: [{ title: 'Missing id' }], nextCursor: null }));
+  await expect(api.securityList('house', 'activity')).rejects.toThrow('La actividad recibida no es compatible.');
 });
 it('does not erase a new login when an older request returns unauthorized late', async () => {
   await login();
