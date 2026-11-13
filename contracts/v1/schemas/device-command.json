@@ -187,11 +187,27 @@
           "payload": {
             "type": "object",
             "required": [
-              "captureId"
+              "captureId",
+              "uploadUrl",
+              "uploadToken",
+              "uploadExpiresAtUtc"
             ],
             "properties": {
               "captureId": {
                 "$ref": "common.json#/$defs/uuid"
+              },
+              "uploadUrl": {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^https://",
+                "maxLength": 2048
+              },
+              "uploadToken": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$"
+              },
+              "uploadExpiresAtUtc": {
+                "$ref": "common.json#/$defs/dateTimeUtc"
               }
             },
             "additionalProperties": false

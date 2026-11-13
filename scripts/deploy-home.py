@@ -138,7 +138,7 @@ def main():
         for role, scope in [
             ('IoT Hub Data Contributor', iot['id']),
             ('Azure Service Bus Data Sender', bus['id'] + '/topics/house-events-v1'),
-            ('Storage Blob Data Reader', storage['id'] + '/blobServices/default/containers/captures'),
+            ('Storage Blob Data Contributor', storage['id'] + '/blobServices/default/containers/captures'),
         ]:
             az('role', 'assignment', 'create', '--assignee-object-id', identity['principalId'], '--assignee-principal-type', 'ServicePrincipal', '--role', role, '--scope', scope, output=False)
         configuration = {
@@ -152,6 +152,7 @@ def main():
             'IoT__HostName': iot['properties']['hostName'],
             'ServiceBus__Namespace': 'sb-i9n-karma26.servicebus.windows.net',
             'Storage__AccountUrl': storage['primaryEndpoints']['blob'],
+            'Capture__UploadBaseUrl': f'https://{app["defaultHostName"]}',
             'ASPNETCORE_ENVIRONMENT': 'Production',
             'Logging__LogLevel__Default': 'Warning',
             'Cors__Origins__0': 'http://localhost:8089',
@@ -168,7 +169,9 @@ def main():
         az('webapp', 'config', 'set', '--resource-group', GROUP, '--name', APP, '--linux-fx-version', 'DOTNETCORE|10.0', '--startup-file', 'dotnet CasaDomotica.Home.Api.dll', output=False)
         az('webapp', 'update', '--resource-group', GROUP, '--name', APP, '--https-only', 'true', output=False)
         publish = directory / 'publish'
-        result = subprocess.run(['dotnet', 'publish', str(PROJECT), '-c', 'Release', '-o', str(publish), '--verbosity', 'quiet'], cwd=ROOT, capture_output=True, text=True)
+        # App Service runs Linux x64. Publishing all native runtimes adds hundreds
+        # of megabytes and can exhaust the free plan during deployment.
+        result = subprocess.run(['dotnet', 'publish', str(PROJECT), '-c', 'Release', '-r', 'linux-x64', '--self-contained', 'false', '-o', str(publish), '--verbosity', 'quiet'], cwd=ROOT, capture_output=True, text=True)
         if result.returncode:
             raise RuntimeError('Home release publish failed. Run a local build for diagnostics.')
         archive = directory / 'home.zip'

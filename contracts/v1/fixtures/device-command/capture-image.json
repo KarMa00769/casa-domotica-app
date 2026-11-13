@@ -12,7 +12,10 @@
     "issuedAtUtc": "2026-10-31T18:00:00Z",
     "expiresAtUtc": "2026-10-31T18:00:30Z",
     "payload": {
-      "captureId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+      "captureId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "uploadUrl": "https://example.invalid/internal/captures/cccccccc-cccc-4ccc-8ccc-cccccccccccc/upload",
+      "uploadToken": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "uploadExpiresAtUtc": "2026-10-31T18:05:00Z"
     }
   }
 }

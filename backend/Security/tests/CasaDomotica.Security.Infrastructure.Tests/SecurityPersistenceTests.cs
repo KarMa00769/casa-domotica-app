@@ -26,6 +26,9 @@ public sealed class SecurityPersistenceTests
         var time = DateTimeOffset.UtcNow; var id = Guid.NewGuid();
         var query = db.Activity.Where(x => x.OccurredAtUtc < time || x.OccurredAtUtc == time && x.EventId.CompareTo(id) < 0).OrderByDescending(x => x.OccurredAtUtc).ThenByDescending(x => x.EventId);
         Assert.Contains("ORDER BY", query.ToQueryString());
+        var house = Guid.NewGuid(); const int days = 30;
+        var retention = db.Captures.Where(x => x.HouseId == house && x.DeleteRequestedAtUtc == null && x.ReceivedAtUtc < time && db.CapturePolicies.Any(p => p.HouseId == x.HouseId && p.RetentionDays == days));
+        Assert.Contains("SecurityCapturePolicies", retention.ToQueryString());
     }
 
     [Fact]

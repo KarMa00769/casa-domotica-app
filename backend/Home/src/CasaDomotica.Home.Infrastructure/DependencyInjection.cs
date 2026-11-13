@@ -19,6 +19,9 @@ public static class DependencyInjection
         services.AddSingleton<IoTConnection>();
         services.AddSingleton<IDeviceTransport>(provider => provider.GetRequiredService<IoTConnection>());
         services.AddScoped<IDispatchQueue, SqlDispatchQueue>();
+        services.AddScoped<ICaptureUploadTickets, CaptureUploadTickets>();
+        services.AddScoped<IPrivateCaptureStore, PrivateCaptureStore>();
+        services.AddScoped<CaptureUploadService>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<RuntimeWakeups>(); services.AddSingleton<BusConnection>(); services.AddScoped<OutboxPublisher>();
         services.AddScoped<IDeviceDispatcher, DeviceDispatcher>();

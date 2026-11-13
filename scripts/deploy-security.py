@@ -34,6 +34,8 @@ def main():
     server = home.az('sql', 'server', 'show', '--resource-group', GROUP, '--name', SERVER)
     vault = home.az('keyvault', 'show', '--resource-group', GROUP, '--name', VAULT)
     bus = home.az('servicebus', 'namespace', 'show', '--resource-group', GROUP, '--name', 'sb-i9n-karma26')
+    storage = home.az('storage', 'account', 'show', '--resource-group', GROUP, '--name', 'sti9nkarma26')
+    vision = home.az('cognitiveservices', 'account', 'show', '--resource-group', GROUP, '--name', 'vision-i9n-karma26')
     names = {item['name'] for item in home.az('keyvault', 'secret', 'list', '--vault-name', VAULT)}
     if 'security-service-private' not in names: raise RuntimeError('Security service signing key is missing.')
     with tempfile.TemporaryDirectory(prefix='casa-security-deploy-') as temp:
@@ -69,10 +71,12 @@ def main():
             address = str(ipaddress.ip_address(address))
             home.az('sql', 'server', 'firewall-rule', 'create', '--resource-group', GROUP, '--server', SERVER, '--name', f'security-api-egress-{index}', '--start-ip-address', address, '--end-ip-address', address, output=False)
         home.set_secret('security-db-connection', runtime_connection, directory)
+        vision_key = home.az('cognitiveservices', 'account', 'keys', 'list', '--resource-group', GROUP, '--name', 'vision-i9n-karma26')['key1']
+        home.set_secret('security-vision-api-key', vision_key, directory)
         principal = home.az('webapp', 'identity', 'assign', '--resource-group', GROUP, '--name', APP)['principalId']
-        for name in ('security-service-private', 'security-db-connection'):
+        for name in ('security-service-private', 'security-db-connection', 'security-vision-api-key'):
             home.az('role', 'assignment', 'create', '--assignee-object-id', principal, '--assignee-principal-type', 'ServicePrincipal', '--role', 'Key Vault Secrets User', '--scope', f'{vault["id"]}/secrets/{name}', output=False)
-        for role, scope in [('Azure Service Bus Data Receiver', bus['id'] + '/topics/house-events-v1/subscriptions/security-v1'), ('Azure Service Bus Data Sender', bus['id'] + '/topics/house-events-v1')]:
+        for role, scope in [('Azure Service Bus Data Receiver', bus['id'] + '/topics/house-events-v1/subscriptions/security-v1'), ('Azure Service Bus Data Sender', bus['id'] + '/topics/house-events-v1'), ('Storage Blob Data Contributor', storage['id'] + '/blobServices/default/containers/captures')]:
             home.az('role', 'assignment', 'create', '--assignee-object-id', principal, '--assignee-principal-type', 'ServicePrincipal', '--role', role, '--scope', scope, output=False)
         settings = {
             'ConnectionStrings__SecurityDb': f'@Microsoft.KeyVault(SecretUri={vault["properties"]["vaultUri"]}secrets/security-db-connection/)',
@@ -80,6 +84,8 @@ def main():
             'Jwt__PublicKeyPem': identity_public, 'Jwt__KeyId': 'identity-v1',
             'Identity__BaseUrl': 'https://i9n-identity-karma26.azurewebsites.net', 'Home__BaseUrl': 'https://i9n-home-karma26.azurewebsites.net',
             'ServiceBus__Namespace': 'sb-i9n-karma26.servicebus.windows.net', 'ASPNETCORE_ENVIRONMENT': 'Production',
+            'Storage__AccountUrl': storage['primaryEndpoints']['blob'], 'Vision__Endpoint': vision['properties']['endpoint'],
+            'Vision__ApiKey': f'@Microsoft.KeyVault(SecretUri={vault["properties"]["vaultUri"]}secrets/security-vision-api-key/)',
             'Logging__LogLevel__Default': 'Warning', 'Cors__Origins__0': 'http://localhost:8089', 'Cors__Origins__1': 'http://127.0.0.1:8089',
         }
         path = directory / 'settings.json'; path.write_text(json.dumps(settings))

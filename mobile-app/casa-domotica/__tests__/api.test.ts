@@ -60,6 +60,18 @@ it('rejects malformed security history', async () => {
   await login(); fetchMock.mockResolvedValueOnce(response({ items: [{ title: 'Missing id' }], nextCursor: null }));
   await expect(api.securityList('house', 'activity')).rejects.toThrow('La actividad recibida no es compatible.');
 });
+it('authorizes private image access without putting the session token in its URL', async () => {
+  await login();
+  const source = await api.captureImageSource('house', 'capture');
+  expect(source.uri).toBe('https://security.example/api/v1/security/houses/house/captures/capture/content');
+  expect(source.uri).not.toContain('test-access');
+  expect(source.headers.Authorization).toBe('Bearer test-access');
+});
+it('sends capture deletion as an explicit authenticated request', async () => {
+  await login(); fetchMock.mockResolvedValueOnce(response({ id: 'capture', status: 'pending' }, 202));
+  await expect(api.deleteCapture('house', 'capture')).resolves.toMatchObject({ status: 'pending' });
+  expect(fetchMock.mock.calls[2][1].method).toBe('DELETE');
+});
 it('does not erase a new login when an older request returns unauthorized late', async () => {
   await login();
   let resolveOld!: (value: ReturnType<typeof response>) => void;

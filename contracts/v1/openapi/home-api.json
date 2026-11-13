@@ -454,6 +454,72 @@
           }
         }
       }
+    },
+    "/internal/captures/{captureId}/upload": {
+      "post": {
+        "summary": "Upload one bounded image using its one-time device ticket",
+        "servers": [
+          {
+            "url": "https://i9n-home-karma26.azurewebsites.net"
+          }
+        ],
+        "security": [
+          {
+            "captureUploadToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "captureId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "image/png"
+              }
+            },
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "image/jpeg"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Upload recorded or idempotently recovered."
+          },
+          "400": {
+            "description": "Invalid image, content type or size."
+          },
+          "401": {
+            "description": "Invalid ticket or session."
+          },
+          "403": {
+            "description": "Permission revoked."
+          },
+          "409": {
+            "description": "Upload in progress."
+          },
+          "422": {
+            "description": "Expired ticket."
+          },
+          "503": {
+            "description": "Storage unavailable."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -462,6 +528,11 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT-user"
+      },
+      "captureUploadToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Capture-Token"
       }
     },
     "responses": {

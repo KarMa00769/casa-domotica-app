@@ -70,6 +70,17 @@ public sealed class HomeApiIntegrationTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await fixture.Client.GetAsync(path)).StatusCode);
     }
     [Fact]
+    public async Task CaptureUploadRejectsMissingAndUnknownOneTimeTokens()
+    {
+        await using var fixture = new Fixture(); await fixture.Start();
+        var path = $"/internal/captures/{Guid.NewGuid()}/upload";
+        using var missing = new ByteArrayContent([1, 2, 3]); missing.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await fixture.Client!.PostAsync(path, missing)).StatusCode);
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent([1, 2, 3]) };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png"); request.Headers.Add("X-Capture-Token", new string('X', 43));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await fixture.Client.SendAsync(request)).StatusCode);
+    }
+    [Fact]
     public async Task HouseIsolationAndUnconfiguredDoorNeverCreateOrders()
     {
         await using var fixture = new Fixture(); await fixture.Start();

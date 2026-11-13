@@ -11,14 +11,15 @@ public sealed record ModeObservation(string Mode, DateTimeOffset OccurredAtUtc, 
 public sealed record SecurityActivity(Guid EventId, string Type, string Result, string? RoomId,
     DateTimeOffset OccurredAtUtc, DateTimeOffset ReceivedAtUtc);
 public sealed record SecurityIncident(Guid EventId, string RoomId, DateTimeOffset OccurredAtUtc, DateTimeOffset ReceivedAtUtc);
-public sealed record ProjectionChange(ModeObservation? Mode, SecurityActivity? Activity, SecurityIncident? Incident);
+public sealed record SecurityCapture(Guid CaptureId, string BlobName, string BlobETag, DateTimeOffset OccurredAtUtc, DateTimeOffset ReceivedAtUtc);
+public sealed record ProjectionChange(ModeObservation? Mode, SecurityActivity? Activity, SecurityIncident? Incident, SecurityCapture? Capture = null);
 
 public static class SecurityProjection
 {
     public static ProjectionChange Apply(HouseEvent message)
     {
         if (message.EventId == Guid.Empty || message.CorrelationId == Guid.Empty || message.HouseId == Guid.Empty ||
-            string.IsNullOrWhiteSpace(message.SourceDeviceId) || message.SourceDeviceId.Length > 256 ||
+            string.IsNullOrWhiteSpace(message.SourceDeviceId) || message.SourceDeviceId.Length > 128 ||
             message.OccurredAtUtc.Offset != TimeSpan.Zero || message.ReceivedAtUtc.Offset != TimeSpan.Zero ||
             message.OccurredAtUtc > message.ReceivedAtUtc.AddSeconds(30) || message.Payload.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Invalid security event envelope.");
@@ -50,6 +51,13 @@ public static class SecurityProjection
                     throw new InvalidDataException("Invalid access attempt.");
                 return new(null, new SecurityActivity(message.EventId, "access", "requested", roomId, message.OccurredAtUtc, message.ReceivedAtUtc), null);
             case "CaptureAvailable":
+                var capture = Required(message.Payload, "captureId");
+                if (capture.ValueKind != JsonValueKind.String || !capture.TryGetGuid(out var captureId) || captureId == Guid.Empty) throw new InvalidDataException("Invalid capture identity.");
+                var blob = Text(Required(message.Payload, "blobName"), 1024);
+                var prefix = $"{message.HouseId:D}/{message.SourceDeviceId}/{captureId:D}.";
+                if (!blob.StartsWith(prefix, StringComparison.Ordinal) || blob[prefix.Length..] is not ("jpg" or "png")) throw new InvalidDataException("Capture does not belong to its house and device.");
+                var etag = Text(Required(message.Payload, "blobETag"), 128);
+                return new(null, null, null, new SecurityCapture(captureId, blob, etag, message.OccurredAtUtc, message.ReceivedAtUtc));
             case "HouseMembershipChanged":
                 return new(null, null, null);
             default:

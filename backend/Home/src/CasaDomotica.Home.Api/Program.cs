@@ -69,6 +69,12 @@ app.Use(ContractProblems.Correlate);
 app.UseExceptionHandler();
 app.UseStatusCodePages(ContractProblems.WriteStatus); app.UseCors(); app.UseAuthentication(); app.UseAuthorization();
 app.MapHealthChecks("/health");
+app.MapPost("/internal/captures/{captureId:guid}/upload", async (Guid captureId, HttpContext context, CaptureUploadService upload, CancellationToken ct) =>
+{
+    if (!context.Request.Headers.TryGetValue("X-Capture-Token", out var values) || values.Count != 1) throw new HomeException("unauthorized", "Capture upload is not authorized.");
+    var result = await upload.UploadAsync(captureId, values[0] ?? "", context.Request.ContentType ?? "", context.Request.ContentLength, context.Request.Body, ct);
+    return Results.Ok(new { captureId = result.CaptureId, blobName = result.BlobName });
+});
 app.MapHub<HouseHub>("/hubs/home", options => options.CloseOnAuthenticationExpiration = true).RequireAuthorization();
 app.MapGet("/ready", async (HomeDb db, CancellationToken ct) =>
 {
@@ -160,7 +166,7 @@ public sealed class HomeApiErrors : Microsoft.AspNetCore.Diagnostics.IExceptionH
     {
         var code = error is HomeException home ? home.Code : "unavailable";
         if (error is not (HomeException or SqlException or DbUpdateException)) return false;
-        var status = code switch { "invalidPayload" or "invalidEvent" => 400, "unauthorized" or "sessionRevoked" => 401, "forbidden" => 403, "notFound" or "unknownDevice" => 404, "duplicateChanged" or "pendingCommand" or "manualModeRequired" => 409, "requestExpired" => 422, _ => 503 };
+        var status = code switch { "invalidPayload" or "invalidEvent" => 400, "unauthorized" or "sessionRevoked" => 401, "forbidden" => 403, "notFound" or "unknownDevice" => 404, "conflict" or "duplicateChanged" or "pendingCommand" or "manualModeRequired" => 409, "requestExpired" => 422, _ => 503 };
         context.Response.StatusCode = status;
         await Results.Problem(statusCode: status, title: error is HomeException ? error.Message : "Home storage unavailable", extensions: new Dictionary<string, object?> { ["code"] = code, ["correlationId"] = context.TraceIdentifier }).ExecuteAsync(context); return true;
     }

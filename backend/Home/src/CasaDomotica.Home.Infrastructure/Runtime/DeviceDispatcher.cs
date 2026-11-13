@@ -35,7 +35,7 @@ public interface IDispatchQueue
     Task CompleteAsync(CommandRow command, string status, string code, string reason, bool onlyIfUnclaimed, CancellationToken ct);
 }
 
-public sealed class DeviceDispatcher(IDispatchQueue queue, IDeviceTransport transport, IUserAuthorizer authorizer, TimeProvider clock) : IDeviceDispatcher
+public sealed class DeviceDispatcher(IDispatchQueue queue, IDeviceTransport transport, IUserAuthorizer authorizer, TimeProvider clock, ICaptureUploadTickets? captureTickets = null) : IDeviceDispatcher
 {
     public async Task<bool> DispatchNextAsync(CancellationToken ct)
     {
@@ -60,7 +60,19 @@ public sealed class DeviceDispatcher(IDispatchQueue queue, IDeviceTransport tran
             await queue.CompleteAsync(command, "expired", "expired", "The order expired before the network call.", false, ct); return true;
         }
         using var payload = JsonDocument.Parse(command.PayloadJson);
-        var body = JsonSerializer.Serialize(new { commandId = command.CommandId, deviceId = command.DeviceId, type = command.Type, commandSequence = command.Sequence, attemptId = command.Type == "OpenDoor" ? command.CommandId : null, issuedAtUtc = command.RequestedAtUtc, expiresAtUtc = command.ExpiresAtUtc, payload = payload.RootElement });
+        object commandPayload = payload.RootElement;
+        if (command.Type == "CaptureImage")
+        {
+            // The random upload secret is stored only as a hash and is delivered once
+            // to the authenticated IoT device after the durable dispatch claim.
+            var ticket = await (captureTickets ?? throw new HomeException("unavailable", "Capture upload service is not configured.")).PrepareAsync(command, ct);
+            commandPayload = new { captureId = ticket.CaptureId, uploadUrl = ticket.Url, uploadToken = ticket.Token, uploadExpiresAtUtc = ticket.ExpiresAtUtc };
+        }
+        if (clock.GetUtcNow() >= command.ExpiresAtUtc)
+        {
+            await queue.CompleteAsync(command, "expired", "expired", "The order expired before the network call.", false, ct); return true;
+        }
+        var body = JsonSerializer.Serialize(new { commandId = command.CommandId, deviceId = command.DeviceId, type = command.Type, commandSequence = command.Sequence, attemptId = command.Type == "OpenDoor" ? command.CommandId : null, issuedAtUtc = command.RequestedAtUtc, expiresAtUtc = command.ExpiresAtUtc, payload = commandPayload });
         try
         {
             var status = await transport.InvokeAsync(command.DeviceId, command.Type, body, ct);

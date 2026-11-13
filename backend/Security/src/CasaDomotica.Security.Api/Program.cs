@@ -28,10 +28,16 @@ ConfigureDatabase(appBuilder.Services, appBuilder.Configuration);
 appBuilder.Services.AddSingleton(TimeProvider.System);
 appBuilder.Services.AddScoped<ISecurityEventStore, SqlSecurityEventStore>();
 appBuilder.Services.AddScoped<SecurityEvents>();
+appBuilder.Services.AddScoped<ICaptureContent, PrivateCaptureContent>();
+appBuilder.Services.AddScoped<CaptureCleanup>();
+appBuilder.Services.AddScoped<CaptureAnalysis>();
+appBuilder.Services.AddHttpClient<IImageAnalyzer, AzureVisionAnalyzer>(client => client.Timeout = TimeSpan.FromSeconds(90)).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 appBuilder.Services.AddSingleton<SecurityServiceTokenCache>();
 appBuilder.Services.AddHttpClient<ISecurityAuthorizer, SecurityAuthorizer>(client => client.Timeout = TimeSpan.FromSeconds(45));
 appBuilder.Services.AddHttpClient("home", client => client.Timeout = TimeSpan.FromSeconds(45));
 appBuilder.Services.AddHostedService<SecurityBusWorker>();
+appBuilder.Services.AddHostedService<CaptureCleanupWorker>();
+appBuilder.Services.AddHostedService<CaptureAnalysisWorker>();
 appBuilder.Services.AddSingleton<IdentityKey>();
 appBuilder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(_ => { });
 appBuilder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<IdentityKey>((options, key) =>
@@ -67,6 +73,19 @@ routes.MapGet("/diagnostics/bus", async (Guid houseId, ClaimsPrincipal user, ISe
         return Results.Ok(new { status = "ready" });
     }
     catch (Exception error) when (error is not OperationCanceledException) { return Results.Problem(statusCode: 503, title: "Security event transport unavailable."); }
+});
+routes.MapGet("/diagnostics/capture-storage", async (Guid houseId, ClaimsPrincipal user, ISecurityAuthorizer auth, IConfiguration config, CancellationToken ct) =>
+{
+    if (!await CanManage(user, houseId, auth, ct)) return Results.Forbid();
+    var root = config["Storage:AccountUrl"];
+    if (!Uri.TryCreate(root, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return Results.Problem(statusCode: 503, title: "Capture storage unavailable.");
+    try
+    {
+        var container = new Azure.Storage.Blobs.BlobServiceClient(uri, new DefaultAzureCredential()).GetBlobContainerClient("captures");
+        _ = await container.GetPropertiesAsync(cancellationToken: ct);
+        return Results.Ok(new { status = "ready" });
+    }
+    catch (Exception error) when (error is not OperationCanceledException) { return Results.Problem(statusCode: 503, title: "Capture storage unavailable."); }
 });
 routes.MapGet("/mode", async (Guid houseId, ClaimsPrincipal user, ISecurityAuthorizer auth, SecurityDb db, HttpContext context, IHttpClientFactory clients, IConfiguration config, CancellationToken ct) =>
 {
@@ -137,10 +156,81 @@ routes.MapGet("/incidents/{eventId:guid}", async (Guid houseId, Guid eventId, Cl
     var row = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(x => x.HouseId == houseId && x.EventId == eventId, ct);
     return row is null ? Results.NotFound() : Results.Ok(new { id = row.EventId, title = "Movimiento con seguridad armada", description = row.RoomId, type = "incident", occurredAtUtc = row.OccurredAtUtc, receivedAtUtc = row.ReceivedAtUtc });
 });
+routes.MapGet("/captures", async (Guid houseId, string? cursor, ClaimsPrincipal user, ISecurityAuthorizer auth, SecurityDb db, CancellationToken ct) =>
+{
+    if (!await CanRead(user, houseId, auth, ct)) return Results.Forbid();
+    if (!TryCursor(cursor, out var after)) return Results.BadRequest();
+    var query = db.Captures.AsNoTracking().Where(x => x.HouseId == houseId && x.DeleteRequestedAtUtc == null);
+    if (after is not null) query = query.Where(x => x.OccurredAtUtc < after.Time || x.OccurredAtUtc == after.Time && x.CaptureId.CompareTo(after.Id) < 0);
+    var rows = await query.OrderByDescending(x => x.OccurredAtUtc).ThenByDescending(x => x.CaptureId).Take(51).ToListAsync(ct);
+    var next = rows.Count > 50 ? EncodeCursor(rows[49].OccurredAtUtc, rows[49].CaptureId) : null;
+    return Results.Ok(new { items = rows.Take(50).Select(x => new { id = x.CaptureId, title = "Captura de la casa", status = x.AnalysisStatus, occurredAtUtc = x.OccurredAtUtc, receivedAtUtc = x.ReceivedAtUtc }), nextCursor = next });
+});
+routes.MapGet("/captures/{captureId:guid}", async (Guid houseId, Guid captureId, ClaimsPrincipal user, ISecurityAuthorizer auth, SecurityDb db, CancellationToken ct) =>
+{
+    if (!await CanRead(user, houseId, auth, ct)) return Results.Forbid();
+    var row = await db.Captures.AsNoTracking().SingleOrDefaultAsync(x => x.HouseId == houseId && x.CaptureId == captureId && x.DeleteRequestedAtUtc == null, ct);
+    return row is null ? Results.NotFound() : Results.Ok(new { id = row.CaptureId, title = "Captura de la casa", status = row.AnalysisStatus, analysis = row.AnalysisText, occurredAtUtc = row.OccurredAtUtc, receivedAtUtc = row.ReceivedAtUtc });
+});
+routes.MapGet("/captures/{captureId:guid}/content", async (Guid houseId, Guid captureId, ClaimsPrincipal user, ISecurityAuthorizer auth, SecurityDb db, ICaptureContent content, HttpContext context, CancellationToken ct) =>
+{
+    if (!await CanRead(user, houseId, auth, ct)) return Results.Forbid();
+    var row = await db.Captures.AsNoTracking().SingleOrDefaultAsync(x => x.HouseId == houseId && x.CaptureId == captureId && x.DeleteRequestedAtUtc == null, ct);
+    if (row is null) return Results.NotFound();
+    var image = await content.ReadAsync(row, ct);
+    if (image is null) return Results.NotFound();
+    context.Response.Headers.CacheControl = "private, no-store";
+    return Results.File(image.Bytes, image.ContentType, enableRangeProcessing: false);
+});
+routes.MapPost("/captures/{captureId:guid}/analysis", async (Guid houseId, Guid captureId, ClaimsPrincipal user, ISecurityAuthorizer auth, SecurityDb db, TimeProvider clock, CancellationToken ct) =>
+{
+    if (!await CanManage(user, houseId, auth, ct)) return Results.Forbid();
+    var row = await db.Captures.AsNoTracking().SingleOrDefaultAsync(x => x.HouseId == houseId && x.CaptureId == captureId && x.DeleteRequestedAtUtc == null, ct);
+    if (row is null) return Results.NotFound();
+    if (row.AnalysisStatus == "completed") return Results.Ok(new { id = captureId, status = "completed" });
+    if (row.AnalysisStatus is "pending" or "analyzing") return Results.Accepted(value: new { id = captureId, status = row.AnalysisStatus });
+    await db.Captures.Where(x => x.HouseId == houseId && x.CaptureId == captureId && x.DeleteRequestedAtUtc == null && (x.AnalysisStatus == null || x.AnalysisStatus == "failed")).ExecuteUpdateAsync(update => update.SetProperty(x => x.AnalysisStatus, "pending").SetProperty(x => x.AnalysisText, (string?)null).SetProperty(x => x.AnalysisError, (string?)null).SetProperty(x => x.AnalysisRequestedAtUtc, clock.GetUtcNow()), ct);
+    var current = await db.Captures.AsNoTracking().SingleOrDefaultAsync(x => x.HouseId == houseId && x.CaptureId == captureId && x.DeleteRequestedAtUtc == null, ct);
+    return current is null ? Results.NotFound() : Results.Accepted(value: new { id = captureId, status = current.AnalysisStatus });
+});
+routes.MapDelete("/captures/{captureId:guid}", async (Guid houseId, Guid captureId, ClaimsPrincipal user, ISecurityAuthorizer auth, SecurityDb db, TimeProvider clock, CancellationToken ct) =>
+{
+    if (!await CanManage(user, houseId, auth, ct)) return Results.Forbid();
+    var row = await db.Captures.AsNoTracking().SingleOrDefaultAsync(x => x.HouseId == houseId && x.CaptureId == captureId, ct);
+    if (row is null) return Results.NotFound();
+    if (row.DeletedAtUtc is not null) return Results.Ok(new { id = captureId, status = "deleted" });
+    if (row.DeleteRequestedAtUtc is null) await db.Captures.Where(x => x.HouseId == houseId && x.CaptureId == captureId && x.DeleteRequestedAtUtc == null).ExecuteUpdateAsync(update => update.SetProperty(x => x.DeleteRequestedAtUtc, clock.GetUtcNow()), ct);
+    return Results.Accepted(value: new { id = captureId, status = row.DeleteError is null ? "pending" : "blocked" });
+});
+routes.MapGet("/captures/{captureId:guid}/deletion", async (Guid houseId, Guid captureId, ClaimsPrincipal user, ISecurityAuthorizer auth, SecurityDb db, CancellationToken ct) =>
+{
+    if (!await CanManage(user, houseId, auth, ct)) return Results.Forbid();
+    var row = await db.Captures.AsNoTracking().SingleOrDefaultAsync(x => x.HouseId == houseId && x.CaptureId == captureId, ct);
+    if (row is null) return Results.NotFound();
+    var status = row.DeletedAtUtc is not null ? "deleted" : row.DeleteRequestedAtUtc is null ? "none" : row.DeleteError is null ? "pending" : "blocked";
+    return Results.Ok(new { id = captureId, status });
+});
+routes.MapGet("/capture-retention", async (Guid houseId, ClaimsPrincipal user, ISecurityAuthorizer auth, SecurityDb db, CancellationToken ct) =>
+{
+    if (!await CanManage(user, houseId, auth, ct)) return Results.Forbid();
+    var policy = await db.CapturePolicies.AsNoTracking().SingleOrDefaultAsync(x => x.HouseId == houseId, ct);
+    return Results.Ok(new { retentionDays = policy?.RetentionDays });
+});
+routes.MapPut("/capture-retention", async (Guid houseId, RetentionRequest request, ClaimsPrincipal user, ISecurityAuthorizer auth, SecurityDb db, TimeProvider clock, CancellationToken ct) =>
+{
+    if (!await CanManage(user, houseId, auth, ct)) return Results.Forbid();
+    if (request.RetentionDays is < 1 or > 3650) return Results.BadRequest();
+    var policy = await db.CapturePolicies.SingleOrDefaultAsync(x => x.HouseId == houseId, ct);
+    if (policy is null) { policy = new CapturePolicyRow { HouseId = houseId }; db.CapturePolicies.Add(policy); }
+    policy.RetentionDays = request.RetentionDays; policy.UpdatedAtUtc = clock.GetUtcNow();
+    await db.SaveChangesAsync(ct);
+    return Results.Ok(new { retentionDays = policy.RetentionDays });
+});
 app.Run();
 
 static void ConfigureDatabase(IServiceCollection services, IConfiguration configuration) => services.AddDbContext<SecurityDb>(options => options.UseSqlServer(configuration.GetConnectionString("SecurityDb") ?? throw new InvalidOperationException("Security database is required."), sql => sql.CommandTimeout(90)));
 static async Task<bool> CanRead(ClaimsPrincipal principal, Guid house, ISecurityAuthorizer auth, CancellationToken ct) => Guid.TryParse(principal.FindFirstValue("sub"), out var user) && Guid.TryParse(principal.FindFirstValue("sid"), out var session) && await auth.CheckAsync(user, session, house, "security:read", Guid.NewGuid(), ct);
+static async Task<bool> CanManage(ClaimsPrincipal principal, Guid house, ISecurityAuthorizer auth, CancellationToken ct) => Guid.TryParse(principal.FindFirstValue("sub"), out var user) && Guid.TryParse(principal.FindFirstValue("sid"), out var session) && await auth.CheckAsync(user, session, house, "security:manage", Guid.NewGuid(), ct);
 static string EncodeCursor(DateTimeOffset time, Guid id) => Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Cursor(time, id))));
 static bool TryCursor(string? raw, out Cursor? cursor)
 {
@@ -150,4 +240,5 @@ static bool TryCursor(string? raw, out Cursor? cursor)
     catch (Exception error) when (error is FormatException or JsonException) { return false; }
 }
 public sealed record Cursor(DateTimeOffset Time, Guid Id);
+public sealed record RetentionRequest([property: System.Text.Json.Serialization.JsonRequired] int? RetentionDays);
 public partial class Program { }

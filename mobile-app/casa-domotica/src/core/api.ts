@@ -106,19 +106,31 @@ export const api = {
     if (!value || !['armed', 'disarmed'].includes(value.mode) || !Number.isFinite(Date.parse(value.updatedAtUtc)) || !Number.isFinite(Date.parse(value.receivedAtUtc))) throw new ServiceError('El estado de seguridad recibido no es compatible.');
     return value;
   },
-  async securityList(houseId: string, kind: 'activity' | 'access' | 'incidents', filters: Filters = {}): Promise<Page> {
+  async securityList(houseId: string, kind: 'activity' | 'access' | 'incidents' | 'captures', filters: Filters = {}): Promise<Page> {
     const params = { ...filters, ...(kind === 'access' ? { type: 'access' } : {}) };
     const query = Object.entries(params).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && !!entry[1]).map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&');
-    const path = kind === 'incidents' ? 'incidents' : 'activity';
+    const path = kind === 'incidents' || kind === 'captures' ? kind : 'activity';
     const value = await request<{ items: Entry[]; nextCursor: string | null }>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/${path}${query ? `?${query}` : ''}`);
     if (!value || !Array.isArray(value.items) || value.items.some(item => !item || typeof item.id !== 'string' || typeof item.title !== 'string') || value.nextCursor !== null && typeof value.nextCursor !== 'string') throw new ServiceError('La actividad recibida no es compatible.');
     return { items: value.items, nextCursor: value.nextCursor ?? undefined };
   },
-  async securityDetail(houseId: string, kind: 'activity' | 'incidents', id: string): Promise<Entry> {
+  async securityDetail(houseId: string, kind: 'activity' | 'incidents' | 'captures', id: string): Promise<Entry> {
     const value = await request<Entry>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/${kind}/${encodeURIComponent(id)}`);
     if (!value || typeof value.id !== 'string' || typeof value.title !== 'string') throw new ServiceError('El detalle recibido no es compatible.');
     return value;
   },
+  async captureImageSource(houseId: string, id: string) {
+    if (!securityUrl) throw new ServiceError('Falta configurar la dirección del servicio.', 0, undefined, true);
+    if (!session) throw new ServiceError('Inicia sesión para consultar tu casa.', 401, undefined, true);
+    if (Date.now() >= expiresAt) { if (!refresh) refresh = rotate().finally(() => { refresh = null; }); await refresh; }
+    if (!session) throw new ServiceError('Inicia sesión para consultar tu casa.', 401, undefined, true);
+    return { uri: `${securityUrl.replace(/\/$/, '')}/api/v1/security/houses/${encodeURIComponent(houseId)}/captures/${encodeURIComponent(id)}/content`, headers: { Authorization: `Bearer ${session.accessToken}` } };
+  },
+  analyzeCapture: (houseId: string, id: string) => request<{ id: string; status: string }>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/captures/${encodeURIComponent(id)}/analysis`, 'POST'),
+  deleteCapture: (houseId: string, id: string) => request<{ id: string; status: string }>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/captures/${encodeURIComponent(id)}`, 'DELETE'),
+  captureDeletion: (houseId: string, id: string) => request<{ id: string; status: string }>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/captures/${encodeURIComponent(id)}/deletion`),
+  captureRetention: (houseId: string) => request<{ retentionDays: number | null }>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/capture-retention`),
+  setCaptureRetention: (houseId: string, retentionDays: number | null) => request<{ retentionDays: number | null }>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/capture-retention`, 'PUT', { retentionDays }),
   async ask(houseId: string, message: string) {
     const value = await request<{ text: string; updatedAtUtc: string | null }>(assistantUrl, `/assistant/houses/${encodeURIComponent(houseId)}/ask`, 'POST', { message });
     if (!value || typeof value.text !== 'string' || !value.text.trim() || value.updatedAtUtc !== null && !Number.isFinite(Date.parse(value.updatedAtUtc))) throw new ServiceError('La respuesta del asistente no es compatible.');

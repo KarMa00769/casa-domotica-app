@@ -9,7 +9,7 @@ public sealed class DeviceIngestion(HomeDb db, CaptureVerifier captures)
     public async Task IngestAsync(string authenticatedDeviceId, JsonElement envelope, CancellationToken ct)
     {
         var message = DeviceEvents.Parse(envelope);
-        if (message.Type == "CaptureUploaded") await captures.VerifyAsync(authenticatedDeviceId, message.Payload, message.OccurredAtUtc, ct);
+        var captureETag = message.Type == "CaptureUploaded" ? await captures.VerifyAsync(authenticatedDeviceId, message.Payload, message.OccurredAtUtc, ct) : null;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var device = await db.Devices.SingleOrDefaultAsync(x => x.DeviceId == authenticatedDeviceId && x.Enabled, ct) ?? throw new HomeException("unknownDevice", "Device is not associated with a house.");
         var prior = await db.Inbox.AsNoTracking().SingleOrDefaultAsync(x => x.EventId == message.EventId, ct);
@@ -67,7 +67,8 @@ public sealed class DeviceIngestion(HomeDb db, CaptureVerifier captures)
         // mode in the Security projection. Ambiguous configuration fails closed.
         var controllers = await db.Resources.AsNoTracking().Where(x => x.HouseId == device.HouseId && x.Enabled && x.Kind == "security").Select(x => x.DeviceId).Take(2).ToListAsync(ct);
         var isSecurityController = controllers.Count == 1 && controllers[0] == device.DeviceId;
-        var body = JsonSerializer.Serialize(new { schemaVersion = 1, type = businessType, eventId = message.EventId, correlationId = message.CorrelationId, houseId = device.HouseId, sourceDeviceId = device.DeviceId, occurredAtUtc = message.OccurredAtUtc, receivedAtUtc = received, isSecurityController, payload = message.Payload });
+        object outgoingPayload = captureETag is null ? message.Payload : new { captureId = message.Payload.GetProperty("captureId").GetGuid(), blobName = message.Payload.GetProperty("blobName").GetString(), blobETag = captureETag };
+        var body = JsonSerializer.Serialize(new { schemaVersion = 1, type = businessType, eventId = message.EventId, correlationId = message.CorrelationId, houseId = device.HouseId, sourceDeviceId = device.DeviceId, occurredAtUtc = message.OccurredAtUtc, receivedAtUtc = received, isSecurityController, payload = outgoingPayload });
         db.Outbox.Add(new() { EventId = message.EventId, Type = businessType, BodyJson = body, CreatedAtUtc = received });
         await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
     }

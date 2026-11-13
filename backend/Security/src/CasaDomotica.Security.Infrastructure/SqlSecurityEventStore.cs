@@ -50,6 +50,14 @@ public sealed class SqlSecurityEventStore(SecurityDb db, TimeProvider clock) : I
             var body = JsonSerializer.Serialize(new { schemaVersion = 1, type = "SecurityIncidentCreated", eventId = outgoingId, correlationId = message.CorrelationId, houseId = message.HouseId, occurredAtUtc = incident.OccurredAtUtc, receivedAtUtc = incident.ReceivedAtUtc, payload = new { incidentId = incident.EventId, roomId = incident.RoomId } });
             db.Outbox.Add(new OutboxRow { EventId = outgoingId, Type = "SecurityIncidentCreated", BodyJson = body, CreatedAtUtc = clock.GetUtcNow() });
         }
+        if (change.Capture is { } capture)
+        {
+            var existing = await db.Captures.SingleOrDefaultAsync(x => x.CaptureId == capture.CaptureId, ct);
+            if (existing is not null && (existing.HouseId != message.HouseId || existing.DeviceId != message.SourceDeviceId || existing.BlobName != capture.BlobName || existing.BlobETag != capture.BlobETag))
+                throw new InvalidDataException("Capture identifier was reused for another file.");
+            if (existing is null)
+                db.Captures.Add(new CaptureRow { CaptureId = capture.CaptureId, HouseId = message.HouseId, DeviceId = message.SourceDeviceId, BlobName = capture.BlobName, BlobETag = capture.BlobETag, OccurredAtUtc = capture.OccurredAtUtc, ReceivedAtUtc = capture.ReceivedAtUtc });
+        }
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
     }

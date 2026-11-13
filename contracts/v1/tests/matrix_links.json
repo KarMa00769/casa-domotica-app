@@ -298,6 +298,24 @@
       "status": 200,
       "schema": "security-entry.json",
       "fixture": "security/activity.json"
+    },
+    {
+      "apiPath": "/security/houses/{houseId}/captures",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "security-page.json",
+      "fixture": "security/capture-page.json"
+    },
+    {
+      "apiPath": "/security/houses/{houseId}/captures/{captureId}",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "security-entry.json",
+      "fixture": "security/capture.json"
     }
   ]
 }

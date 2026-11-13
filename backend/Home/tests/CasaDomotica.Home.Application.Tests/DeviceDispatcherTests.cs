@@ -21,6 +21,14 @@ public sealed class DeviceDispatcherTests
         public int Calls; public int Status = 202; public bool Fail; public string? Body;
         public Task<int> InvokeAsync(string deviceId, string methodName, string payload, CancellationToken ct) { Calls++; Body = payload; if (Fail) throw new IOException("isolated transport failure"); return Task.FromResult(Status); }
     }
+    private sealed class Tickets(Clock clock, Action? duringPreparation = null) : ICaptureUploadTickets
+    {
+        public Task<CaptureUploadTicket> PrepareAsync(CommandRow command, CancellationToken ct)
+        {
+            duringPreparation?.Invoke();
+            return Task.FromResult(new CaptureUploadTicket(Guid.NewGuid(), "https://example.invalid/upload", new string('A', 43), clock.Now.AddMinutes(5)));
+        }
+    }
     private sealed class Authorization(bool allowed = true, Action? duringCheck = null, bool revoked = false) : IUserAuthorizer
     {
         public string? Action;
@@ -66,5 +74,19 @@ public sealed class DeviceDispatcherTests
         var clock = new Clock(); var row = Door(clock); var queue = new Queue(row) { OnClaim = () => clock.Now = clock.Now.AddSeconds(11) }; var transport = new Transport();
         await new DeviceDispatcher(queue, transport, new Authorization(), clock).DispatchNextAsync(default);
         Assert.Equal("expired", row.Status); Assert.False(row.Active); Assert.Equal(0, transport.Calls);
+    }
+    [Fact]
+    public async Task CaptureTicketIsSentOnlyAfterClaimAndTheDeadlineIsRechecked()
+    {
+        var clock = new Clock(); var row = Door(clock); row.Type = "CaptureImage"; row.PayloadJson = JsonSerializer.Serialize(new { captureId = Guid.NewGuid() });
+        var queue = new Queue(row); var transport = new Transport();
+        await new DeviceDispatcher(queue, transport, new Authorization(), clock, new Tickets(clock)).DispatchNextAsync(default);
+        using var body = JsonDocument.Parse(transport.Body!);
+        Assert.Equal(new string('A', 43), body.RootElement.GetProperty("payload").GetProperty("uploadToken").GetString());
+        Assert.Equal(1, queue.Claims); Assert.Equal(1, transport.Calls);
+        row = Door(clock); row.Type = "CaptureImage"; row.PayloadJson = JsonSerializer.Serialize(new { captureId = Guid.NewGuid() });
+        queue = new Queue(row); transport = new Transport();
+        await new DeviceDispatcher(queue, transport, new Authorization(), clock, new Tickets(clock, () => clock.Now = clock.Now.AddSeconds(11))).DispatchNextAsync(default);
+        Assert.Equal("expired", row.Status); Assert.Equal(0, transport.Calls);
     }
 }
