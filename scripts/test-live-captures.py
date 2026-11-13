@@ -34,11 +34,15 @@ def main():
         prefix = f'/houses/{account["houseId"]}'
         status, page = security.get(prefix + '/captures', session['accessToken'])
         assert status == 200 and isinstance(page.get('items'), list), f'Capture listing returned {status}'
+        print(f'Authorized capture listing returned {len(page["items"])} real records.', flush=True)
         status, retention = security.get(prefix + '/capture-retention', session['accessToken'])
         assert status == 200 and 'retentionDays' in retention, f'Retention lookup returned {status}'
+        print('Authorized retention policy was read without changing it; automatic deletion is', 'disabled.' if retention['retentionDays'] is None else 'configured.', flush=True)
         assert security.get(prefix + '/diagnostics/capture-storage', session['accessToken'])[0] == 200, 'Private storage is unavailable to Security'
+        print('Security accessed its private capture container.', flush=True)
         missing = str(uuid.uuid4()); path = security.base + prefix + '/captures/' + missing
         assert call(path + '/content', 'GET', session['accessToken'])[0] == 404, 'Unknown capture content must not exist'
+        assert call(path + '/deletion', 'GET', session['accessToken'])[0] == 404, 'Unknown capture deletion status must not exist'
         assert call(path + '/analysis', 'POST', session['accessToken'], b'')[0] == 404, 'Unknown capture cannot be analyzed'
         assert call(path, 'DELETE', session['accessToken'])[0] == 404, 'Unknown capture cannot be deleted'
         assert security.get(f'/houses/{uuid.uuid4()}/captures', session['accessToken'])[0] == 403, 'Other house must be denied'
