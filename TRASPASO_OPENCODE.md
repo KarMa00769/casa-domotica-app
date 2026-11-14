@@ -35,7 +35,7 @@ Completar las 12 etapas del proyecto, numeradas de la **0 a la 11**, siguiendo [
 | 6–10 | Pendientes de completar según el plan maestro: notificaciones, miembros, biometría, asistente/ubicación y aceptación integral. Hay componentes parciales que deben revisarse antes de modificarlos. |
 | 11 | Aplazada por el usuario hasta disponer de Raspberry y solicitar su integración. |
 
-El respaldo anterior era `65a562d` (`Verify and publish private capture services`). La etapa 5 está en la rama `stage-5-video`, con commits `b51adb5` (contrato, runtime y móvil) y `4b1c6dc` (verificación de despliegue); la fusión a `main` se hace tras la revisión final. Antes de cualquier publicación nueva, comparar el estado real del código, GitHub y Azure. No afirmar que la aplicación funciona al 100 %: falta trabajo de software y la aceptación con equipo físico.
+El respaldo anterior era `65a562d` (`Verify and publish private capture services`). La etapa 5 está en `main` mediante la fusión `0e35af3`; la rama `stage-5-video` conserva los commits `b51adb5`, `4b1c6dc` y `46483bb`. Antes de cualquier publicación nueva, comparar el estado real del código, GitHub y Azure. No afirmar que la aplicación funciona al 100 %: falta trabajo de software y la aceptación con equipo físico.
 
 ## Lo que sí quedó hecho y comprobado
 
@@ -49,7 +49,7 @@ El respaldo anterior era `65a562d` (`Verify and publish private capture services
 
 ## Etapa 5 — cerrada sin cámara física
 
-La etapa 5 quedó implementada y publicada desde la copia de GitHub, no desde el historial C07–C11 de la carpeta principal. El código está en la rama `stage-5-video`, commits `b51adb5` y `4b1c6dc`.
+La etapa 5 quedó implementada y publicada desde la copia de GitHub, no desde el historial C07–C11 de la carpeta principal. El código está en la rama `stage-5-video` (commits `b51adb5`, `4b1c6dc` y `46483bb`) y `main` contiene la fusión `0e35af3`.
 
 - **Contrato:** `StartVideo` está en `device-command.json` y `command-result.json`; se añadieron esquemas de sesión, inicio, playlist y resultado de segmento, rutas OpenAPI, fixtures y mutantes negativos. Validación: 37 esquemas, 99 fixtures, 46 vínculos y 6 casos adversariales.
 - **Backend:** sesión breve exclusiva por casa, idempotencia, ticket de productor con solo huella SHA-256, segmentos MPEG-TS secuenciales con límites, playlist generada por el servidor, HLS privado, autorización por sesión, cierre/expiración/revocación y limpieza con reintentos. Una carrera de inicio devuelve la sesión existente o un conflicto, no un 503. Un segmento fallido o ambiguo se puede reintentar y el blob existente se adopta sin sobrescribir. Cerrar una sesión expira la orden no confirmada para no bloquear la cámara.
