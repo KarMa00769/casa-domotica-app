@@ -51,11 +51,18 @@ public sealed class HomeApiIntegrationTests
             });
             Client = Factory.CreateClient();
         }
-        public string Token(Guid user, ECDsa? key = null)
+        public string Token(Guid user, ECDsa? key = null, Guid? sessionId = null)
         {
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var payload = new JwtPayload { ["iss"] = "Identity", ["aud"] = "Home.Public", ["sub"] = user.ToString(), ["sid"] = Guid.NewGuid().ToString(), ["iat"] = now, ["exp"] = now + 300 };
+            var payload = new JwtPayload { ["iss"] = "Identity", ["aud"] = "Home.Public", ["sub"] = user.ToString(), ["sid"] = (sessionId ?? Guid.NewGuid()).ToString(), ["iat"] = now, ["exp"] = now + 300 };
             return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(new JwtHeader(new SigningCredentials(new ECDsaSecurityKey(key ?? SigningKey) { KeyId = "test-key" }, SecurityAlgorithms.EcdsaSha256)), payload));
+        }
+        public async Task AddCamera(string resourceId = "camera")
+        {
+            await using var db = new HomeDb(new DbContextOptionsBuilder<HomeDb>().UseSqlite(Connection).Options);
+            db.Devices.Add(new DeviceRow { DeviceId = "device", HouseId = House, LastReportedAtUtc = DateTimeOffset.UtcNow });
+            db.Resources.Add(new ResourceRow { HouseId = House, ResourceId = resourceId, DeviceId = "device", DeviceResourceId = "camera-driver", Kind = "camera" });
+            await db.SaveChangesAsync();
         }
         public async ValueTask DisposeAsync() { Client?.Dispose(); if (Factory is not null) await Factory.DisposeAsync(); await Connection.DisposeAsync(); SigningKey.Dispose(); }
     }
@@ -132,5 +139,53 @@ public sealed class HomeApiIntegrationTests
         var recovered = await client.GetAsync($"/api/v1/houses/{fixture.House}/commands/by-key/{key}"); Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
         var recoveredResult = await recovered.Content.ReadFromJsonAsync<JsonElement>(); Assert.Equal("pending", recoveredResult.GetProperty("status").GetString());
         await using var verify = new HomeDb(new DbContextOptionsBuilder<HomeDb>().UseSqlite(fixture.Connection).Options); Assert.Equal(1, await verify.Commands.CountAsync());
+    }
+    [Fact]
+    public async Task VideoRoutesRejectMissingTokensAndUnconfiguredCamera()
+    {
+        await using var fixture = new Fixture(); await fixture.Start();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await fixture.Client!.GetAsync($"/api/v1/houses/{fixture.House}/video/sessions/{Guid.NewGuid()}")).StatusCode);
+        using var segment = new ByteArrayContent([0x47]);
+        segment.Headers.ContentType = new MediaTypeHeaderValue("video/mp2t");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await fixture.Client.PostAsync($"/internal/video/{Guid.NewGuid()}/segments/0", segment)).StatusCode);
+        fixture.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", fixture.Token(fixture.Admin));
+        var body = new { resourceId = "camera", idempotencyKey = Guid.NewGuid(), correlationId = Guid.NewGuid() };
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.PostAsJsonAsync($"/api/v1/houses/{fixture.House}/video/sessions", body)).StatusCode);
+    }
+    [Fact]
+    public async Task VideoSessionStartsConnectingAndNeverFabricatesLive()
+    {
+        await using var fixture = new Fixture(); await fixture.Start(); await fixture.AddCamera();
+        var sessionId = Guid.NewGuid();
+        fixture.Client!.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", fixture.Token(fixture.Admin, sessionId: sessionId));
+        var key = Guid.NewGuid();
+        var body = new { resourceId = "camera", idempotencyKey = key, correlationId = Guid.NewGuid() };
+        var start = await fixture.Client.PostAsJsonAsync($"/api/v1/houses/{fixture.House}/video/sessions", body);
+        Assert.Equal(HttpStatusCode.Accepted, start.StatusCode);
+        var started = await start.Content.ReadFromJsonAsync<JsonElement>();
+        var id = started.GetProperty("id").GetGuid();
+        Assert.Equal("connecting", started.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, started.GetProperty("streamUrl").ValueKind);
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.GetAsync($"/api/v1/houses/{fixture.House}/video/sessions/{id}/playlist.m3u8")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.GetAsync($"/api/v1/houses/{fixture.House}/video/sessions/{id}/segments/0.ts")).StatusCode);
+        var byKey = await fixture.Client.GetAsync($"/api/v1/houses/{fixture.House}/video/sessions/by-key/{key}");
+        Assert.Equal(HttpStatusCode.OK, byKey.StatusCode);
+        var closed = await fixture.Client.DeleteAsync($"/api/v1/houses/{fixture.House}/video/sessions/{id}");
+        Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
+        var ended = await closed.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("ended", ended.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, ended.GetProperty("streamUrl").ValueKind);
+    }
+    [Fact]
+    public async Task ResidentCannotStartOrReadAnotherUsersVideoSession()
+    {
+        await using var fixture = new Fixture(); await fixture.Start(); await fixture.AddCamera();
+        fixture.Client!.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", fixture.Token(fixture.Admin, sessionId: Guid.NewGuid()));
+        var adminStart = await fixture.Client.PostAsJsonAsync($"/api/v1/houses/{fixture.House}/video/sessions", new { resourceId = "camera", idempotencyKey = Guid.NewGuid(), correlationId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.Accepted, adminStart.StatusCode);
+        var id = (await adminStart.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        fixture.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", fixture.Token(fixture.Resident, sessionId: Guid.NewGuid()));
+        Assert.Equal(HttpStatusCode.Forbidden, (await fixture.Client.PostAsJsonAsync($"/api/v1/houses/{fixture.House}/video/sessions", new { resourceId = "camera", idempotencyKey = Guid.NewGuid(), correlationId = Guid.NewGuid() })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.GetAsync($"/api/v1/houses/{fixture.House}/video/sessions/{id}")).StatusCode);
     }
 }

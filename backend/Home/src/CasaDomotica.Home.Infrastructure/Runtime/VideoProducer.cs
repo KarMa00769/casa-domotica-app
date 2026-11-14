@@ -2,6 +2,7 @@ using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Azure;
 using CasaDomotica.Home.Domain.Interfaces;
 using Microsoft.EntityFrameworkCore;
 
@@ -32,31 +33,56 @@ public sealed class VideoProducer(HomeDb db, IUserAuthorizer authorizer, IPrivat
             if (prior is not null)
             {
                 if (prior.ContentHash != digest || prior.SizeBytes != bytes.Length || prior.DurationMs != durationMs) throw new HomeException("duplicateChanged", "Segment sequence was already used for different content.");
-                if (prior.State != "ready") throw new HomeException("pendingCommand", "The video segment is not confirmed.");
-                await transaction.CommitAsync(ct); return new(sequence, "ready");
+                if (prior.State == "ready") { await transaction.CommitAsync(ct); return new(sequence, "ready"); }
+                // A timed-out upload may still be completing. Do not race a live attempt,
+                // but allow a bounded retry after it becomes stale or explicitly failed.
+                if (prior.State == "uploading" && prior.CreatedAtUtc > now.AddSeconds(-30)) throw new HomeException("pendingCommand", "The video segment upload is still in progress.");
+                if (session.TotalBytes + bytes.Length > MaximumSessionBytes) throw new HomeException("invalidPayload", "Video session storage limit exceeded.");
+                row = prior;
+                row.State = "uploading";
+                row.CreatedAtUtc = now;
+                await db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
             }
-            if (sequence != session.LastSequence + 1) throw new HomeException("conflict", "Video segments must be uploaded in order.");
-            if (session.TotalBytes + bytes.Length > MaximumSessionBytes) throw new HomeException("invalidPayload", "Video session storage limit exceeded.");
-            row = new VideoSegmentRow { SessionId = sessionId, Sequence = sequence, ContentHash = digest, SizeBytes = bytes.Length, DurationMs = durationMs, State = "uploading", BlobName = $"{session.HouseId:D}/{sessionId:D}/{sequence:D6}.ts", CreatedAtUtc = now };
-            db.VideoSegments.Add(row); await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
+            else
+            {
+                if (sequence != session.LastSequence + 1) throw new HomeException("conflict", "Video segments must be uploaded in order.");
+                if (session.TotalBytes + bytes.Length > MaximumSessionBytes) throw new HomeException("invalidPayload", "Video session storage limit exceeded.");
+                row = new VideoSegmentRow { SessionId = sessionId, Sequence = sequence, ContentHash = digest, SizeBytes = bytes.Length, DurationMs = durationMs, State = "uploading", BlobName = $"{session.HouseId:D}/{sessionId:D}/{sequence:D6}.ts", CreatedAtUtc = now };
+                db.VideoSegments.Add(row);
+                await db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+            }
         }
         try
         {
             await AuthorizeAsync(sessionId, token, ct);
             using var uploadTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             uploadTimeout.CancelAfter(TimeSpan.FromSeconds(30));
-            var etag = await storage.CreateAsync(row, bytes, uploadTimeout.Token);
+            // Adopt a blob left by an earlier ambiguous attempt instead of overwriting it.
+            var etag = await storage.FindAsync(row, bytes, uploadTimeout.Token);
+            if (etag is null)
+            {
+                try { etag = await storage.CreateAsync(row, bytes, uploadTimeout.Token); }
+                catch (RequestFailedException error) when (error.Status is 409 or 412)
+                {
+                    etag = await storage.FindAsync(row, bytes, uploadTimeout.Token);
+                    if (etag is null) throw new HomeException("duplicateChanged", "A different object already uses this segment name.");
+                }
+            }
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
             var session = await db.VideoSessions.SingleOrDefaultAsync(x => x.SessionId == sessionId && x.Active, ct);
-            var segment = await db.VideoSegments.SingleOrDefaultAsync(x => x.SessionId == sessionId && x.Sequence == sequence && x.State == "uploading", ct);
-            if (session is null || session.ExpiresAtUtc <= clock.GetUtcNow() || segment is null || session.LastSequence != sequence - 1) throw new HomeException("requestExpired", "Video session ended before the segment was confirmed.");
+            var segment = await db.VideoSegments.SingleOrDefaultAsync(x => x.SessionId == sessionId && x.Sequence == sequence, ct);
+            if (session is null || session.ExpiresAtUtc <= clock.GetUtcNow() || segment is null || segment.State != "uploading") throw new HomeException("requestExpired", "Video session ended before the segment was confirmed.");
+            if (segment.ContentHash != digest) throw new HomeException("duplicateChanged", "Segment content changed during confirmation.");
+            if (session.LastSequence != sequence - 1) throw new HomeException("conflict", "Video segments must be confirmed in order.");
             segment.BlobETag = etag; segment.State = "ready"; session.LastSequence = sequence; session.TotalBytes += bytes.Length;
             await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
             return new(sequence, "ready");
         }
         catch
         {
-            try { await db.VideoSegments.Where(x => x.SessionId == sessionId && x.Sequence == sequence && x.State == "uploading").ExecuteUpdateAsync(u => u.SetProperty(x => x.State, "failed"), CancellationToken.None); } catch { }
+            try { await db.VideoSegments.Where(x => x.SessionId == sessionId && x.Sequence == sequence && x.State != "ready").ExecuteUpdateAsync(u => u.SetProperty(x => x.State, "failed"), CancellationToken.None); } catch { }
             throw;
         }
     }

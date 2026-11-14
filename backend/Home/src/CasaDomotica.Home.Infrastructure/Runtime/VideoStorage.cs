@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Azure;
 using Azure.Identity;
 using Azure.Storage.Blobs;
@@ -9,6 +11,7 @@ namespace CasaDomotica.Home.Infrastructure.Runtime;
 
 public interface IPrivateVideoStore
 {
+    Task<string?> FindAsync(VideoSegmentRow segment, byte[] bytes, CancellationToken ct);
     Task<string> CreateAsync(VideoSegmentRow segment, byte[] bytes, CancellationToken ct);
     Task<byte[]?> ReadAsync(VideoSegmentRow segment, CancellationToken ct);
     Task<bool> DeleteAsync(VideoSegmentRow segment, CancellationToken ct);
@@ -19,6 +22,20 @@ public sealed class PrivateVideoStore(IConfiguration configuration) : IPrivateVi
     {
         var root = configuration["Storage:AccountUrl"] ?? throw new HomeException("unavailable", "Private video storage is not configured.");
         return new BlobServiceClient(new Uri(root), new DefaultAzureCredential()).GetBlobContainerClient("video-streams");
+    }
+    public async Task<string?> FindAsync(VideoSegmentRow segment, byte[] bytes, CancellationToken ct)
+    {
+        if (segment.BlobName is null) return null;
+        var blob = Container().GetBlobClient(segment.BlobName);
+        try
+        {
+            var properties = (await blob.GetPropertiesAsync(cancellationToken: ct)).Value;
+            if (properties.ContentLength != bytes.Length || !properties.Metadata.TryGetValue("sessionid", out var session) || session != segment.SessionId.ToString("D") || !properties.Metadata.TryGetValue("sequence", out var sequence) || sequence != segment.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture)) return null;
+            var value = (await blob.DownloadContentAsync(new BlobRequestConditions { IfMatch = properties.ETag }, ct)).Value.Content.ToArray();
+            var hash = Convert.ToHexString(SHA256.HashData(value));
+            return value.Length == bytes.Length && hash == segment.ContentHash ? properties.ETag.ToString() : null;
+        }
+        catch (RequestFailedException error) when (error.Status is 404 or 412) { return null; }
     }
     public async Task<string> CreateAsync(VideoSegmentRow segment, byte[] bytes, CancellationToken ct)
     {

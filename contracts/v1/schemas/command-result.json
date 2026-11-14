@@ -13,7 +13,7 @@
     },
     "type": {
       "type": "string",
-      "enum": ["SetLight", "SetLightingMode", "SetSecurityMode", "OpenDoor", "CaptureImage"]
+      "enum": ["SetLight", "SetLightingMode", "SetSecurityMode", "OpenDoor", "CaptureImage", "StartVideo"]
     },
     "reasonCode": { "$ref": "common.json#/$defs/reasonCode" },
     "reason": {
@@ -52,7 +52,32 @@
   "additionalProperties": false,
   "allOf": [
     {
-      "if": { "properties": { "status": { "const": "executed" } } },
+      "if": {
+        "properties": {
+          "status": { "const": "executed" },
+          "type": { "const": "StartVideo" }
+        },
+        "required": ["status", "type"]
+      },
+      "then": {
+        "required": ["snapshot", "stateRevision", "reasonCode"],
+        "properties": {
+          "snapshot": { "const": null },
+          "stateRevision": { "const": null },
+          "reasonCode": { "const": null },
+          "reason": { "const": null }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "status": { "const": "executed" } },
+        "required": ["status"],
+        "not": {
+          "properties": { "type": { "const": "StartVideo" } },
+          "required": ["type"]
+        }
+      },
       "then": {
         "required": ["snapshot", "stateRevision", "reasonCode"],
         "properties": {

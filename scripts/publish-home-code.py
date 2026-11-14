@@ -35,12 +35,10 @@ def main():
             try:
                 with urllib.request.urlopen(base + '/ready', timeout=20) as response:
                     if response.status != 200: continue
-                # The new upload route returns 401 for a missing ticket; an older
-                # healthy deployment would return 404 and must not be mistaken for success.
-                request = urllib.request.Request(base + '/internal/captures/' + str(uuid.uuid4()) + '/upload', data=b'', method='POST')
-                try: urllib.request.urlopen(request, timeout=20).close()
-                except urllib.error.HTTPError as error:
-                    if error.code == 401: print('Home readiness and capture route verified.', flush=True); return
+                # An older healthy deployment would return 404 for the new routes;
+                # verify the current protected contract before declaring success.
+                home.verify_routes(base)
+                print('Home readiness and protected routes verified.', flush=True); return
             except (OSError, TimeoutError): pass
             time.sleep(5)
         raise RuntimeError('Publish submitted but current Home version was not verified.')

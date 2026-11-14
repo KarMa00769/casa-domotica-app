@@ -9,24 +9,28 @@ public static class VideoEndpoints
     public static void MapVideoEndpoints(this WebApplication app)
     {
         var routes = app.MapGroup("/api/v1/houses/{houseId:guid}/video/sessions").RequireAuthorization();
-        routes.MapPost("/", async (Guid houseId, VideoStartRequest request, ClaimsPrincipal principal, VideoSessions sessions, RuntimeWakeups wakeups, IConfiguration config, CancellationToken ct) =>
+        routes.MapPost("/", async (Guid houseId, VideoStartRequest request, ClaimsPrincipal principal, VideoSessions sessions, RuntimeWakeups wakeups, IConfiguration config, HttpContext context, CancellationToken ct) =>
         {
             var result = await sessions.StartAsync(User(principal), houseId, request.ResourceId, request.IdempotencyKey, request.CorrelationId ?? Guid.NewGuid(), ct);
+            context.Response.Headers.CacheControl = "private, no-store";
             wakeups.Commands(); return Results.Accepted(value: Response(result, houseId, config));
         });
-        routes.MapGet("/by-key/{key}", async (Guid houseId, string key, ClaimsPrincipal principal, VideoSessions sessions, IConfiguration config, CancellationToken ct) =>
+        routes.MapGet("/by-key/{key}", async (Guid houseId, string key, ClaimsPrincipal principal, VideoSessions sessions, IConfiguration config, HttpContext context, CancellationToken ct) =>
         {
             var result = await sessions.ByKeyAsync(User(principal), houseId, key, ct);
+            context.Response.Headers.CacheControl = "private, no-store";
             return result is null ? Results.NotFound() : Results.Ok(Response(result, houseId, config));
         });
-        routes.MapGet("/{sessionId:guid}", async (Guid houseId, Guid sessionId, ClaimsPrincipal principal, VideoSessions sessions, IConfiguration config, CancellationToken ct) =>
+        routes.MapGet("/{sessionId:guid}", async (Guid houseId, Guid sessionId, ClaimsPrincipal principal, VideoSessions sessions, IConfiguration config, HttpContext context, CancellationToken ct) =>
         {
             var result = await sessions.GetAsync(User(principal), houseId, sessionId, ct);
+            context.Response.Headers.CacheControl = "private, no-store";
             return result is null ? Results.NotFound() : Results.Ok(Response(result, houseId, config));
         });
-        routes.MapDelete("/{sessionId:guid}", async (Guid houseId, Guid sessionId, ClaimsPrincipal principal, VideoSessions sessions, IConfiguration config, CancellationToken ct) =>
+        routes.MapDelete("/{sessionId:guid}", async (Guid houseId, Guid sessionId, ClaimsPrincipal principal, VideoSessions sessions, IConfiguration config, HttpContext context, CancellationToken ct) =>
         {
             var result = await sessions.CloseAsync(User(principal), houseId, sessionId, ct);
+            context.Response.Headers.CacheControl = "private, no-store";
             return result is null ? Results.NotFound() : Results.Ok(Response(result, houseId, config));
         });
         routes.MapGet("/{sessionId:guid}/playlist.m3u8", async (Guid houseId, Guid sessionId, ClaimsPrincipal principal, VideoPlayback playback, HttpContext context, CancellationToken ct) =>

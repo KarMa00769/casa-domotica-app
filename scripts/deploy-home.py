@@ -12,6 +12,7 @@ import tempfile
 import time
 import urllib.request
 import urllib.error
+import uuid
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +45,25 @@ def public_key(value, directory, label):
     path.write_text(value)
     result = subprocess.run(['openssl', 'pkey', '-in', str(path), '-pubout'], capture_output=True, text=True, check=True)
     return result.stdout
+
+def verify_routes(base):
+    """Verify current protected routes without creating sessions or sending device data."""
+    checks = [
+        ('capture upload', 'POST', f'/internal/captures/{uuid.uuid4()}/upload', b''),
+        ('video session', 'GET', f'/api/v1/houses/{uuid.uuid4()}/video/sessions/{uuid.uuid4()}', None),
+        ('video playlist', 'GET', f'/api/v1/houses/{uuid.uuid4()}/video/sessions/{uuid.uuid4()}/playlist.m3u8', None),
+        ('video segment', 'POST', f'/internal/video/{uuid.uuid4()}/segments/0', b''),
+    ]
+    for name, method, path, body in checks:
+        request = urllib.request.Request(base.rstrip('/') + path, data=body, method=method)
+        try:
+            urllib.request.urlopen(request, timeout=20).close()
+        except urllib.error.HTTPError as error:
+            if error.code == 401:
+                continue
+            raise RuntimeError(f'{name} route returned {error.code}; expected 401')
+        raise RuntimeError(f'{name} route unexpectedly allowed an unauthenticated request')
+    print('Home protected capture and video routes verified.', flush=True)
 
 def run_operator(environment, *arguments):
     for attempt in range(6):
@@ -98,6 +118,8 @@ def main():
         iot = az('iot', 'hub', 'show', '--resource-group', GROUP, '--name', 'i9n-karma-iothub')
         storage = az('storage', 'account', 'show', '--resource-group', GROUP, '--name', 'sti9nkarma26')
         bus = az('servicebus', 'namespace', 'show', '--resource-group', GROUP, '--name', 'sb-i9n-karma26')
+        # Private HLS segments. No public access; Home reads/writes through its managed identity.
+        az('storage', 'container', 'create', '--account-name', 'sti9nkarma26', '--name', 'video-streams', '--auth-mode', 'login', '--public-access', 'off', output=False)
         subscription_events = {
             'security-v1': ['MotionDetected', 'CaptureAvailable', 'AccessRequested', 'DeviceStateChanged', 'HouseMembershipChanged'],
             'notifications-v1': ['SecurityIncidentCreated', 'AccessRecorded', 'HouseMembershipChanged'],
@@ -139,6 +161,7 @@ def main():
             ('IoT Hub Data Contributor', iot['id']),
             ('Azure Service Bus Data Sender', bus['id'] + '/topics/house-events-v1'),
             ('Storage Blob Data Contributor', storage['id'] + '/blobServices/default/containers/captures'),
+            ('Storage Blob Data Contributor', storage['id'] + '/blobServices/default/containers/video-streams'),
         ]:
             az('role', 'assignment', 'create', '--assignee-object-id', identity['principalId'], '--assignee-principal-type', 'ServicePrincipal', '--role', role, '--scope', scope, output=False)
         configuration = {
@@ -153,6 +176,8 @@ def main():
             'ServiceBus__Namespace': 'sb-i9n-karma26.servicebus.windows.net',
             'Storage__AccountUrl': storage['primaryEndpoints']['blob'],
             'Capture__UploadBaseUrl': f'https://{app["defaultHostName"]}',
+            'Video__UploadBaseUrl': f'https://{app["defaultHostName"]}',
+            'Video__PlaybackBaseUrl': f'https://{app["defaultHostName"]}',
             'ASPNETCORE_ENVIRONMENT': 'Production',
             'Logging__LogLevel__Default': 'Warning',
             'Cors__Origins__0': 'http://localhost:8089',
@@ -188,6 +213,7 @@ def main():
             try:
                 with urllib.request.urlopen(endpoint, timeout=20) as result:
                     if result.status == 200:
+                        verify_routes(f'https://{app["defaultHostName"]}')
                         print('Home readiness verified against Azure SQL.', flush=True)
                         print(f'https://{app["defaultHostName"]}', flush=True)
                         return

@@ -6,4 +6,6 @@ El token emitido tiene audiencia `Identity.Internal`, sujeto `service:{client_id
 
 Las decisiones siempre consultan sesión activa y membresía vigente de la casa. Los residentes pueden leer y controlar luces; el administrador también puede controlar puerta/modo de seguridad y gestionar seguridad, avisos y miembros. Un JWT del usuario incluye audiencias públicas explícitas, pero por sí solo no certifica pertenencia ni autorización para una casa: los servicios deben solicitar una decisión vigente. Una acción de gestión de miembros se reserva a Identity, no se expone como permiso consultable por los otros servicios.
 
+La reproducción de video privado usa `home:read`; iniciar y cerrar una sesión de cámara usan `home:control:capture`, reservado al administrador. El productor de video también exige `home:control:capture` al preparar y confirmar segmentos.
+
 Las APIs futuras no quedan autorizadas por existir una audiencia o una clave: deben validar JWT, consultar autorización y tener permisos de Key Vault específicos cuando se desplieguen. Las acciones no implementadas de los servicios continúan pendientes.

@@ -13,16 +13,31 @@ public sealed class VideoSessionTests
     private sealed class Clock : TimeProvider { public DateTimeOffset Now = DateTimeOffset.UtcNow; public override DateTimeOffset GetUtcNow() => Now; }
     private sealed class Authorization : IUserAuthorizer
     {
-        public bool Allowed = true;
-        public Task<bool> CheckAsync(UserContext user, Guid houseId, string action, Guid correlationId, CancellationToken ct) => Task.FromResult(Allowed && action == "home:control:capture");
+        public bool Allowed = true, Control = true, View = true;
+        public Task<bool> CheckAsync(UserContext user, Guid houseId, string action, Guid correlationId, CancellationToken ct) => Task.FromResult(Allowed && (action == "home:control:capture" && Control || action == "home:read" && View));
     }
     private sealed class Storage : IPrivateVideoStore
     {
         private readonly Dictionary<(Guid, long), byte[]> items = new();
         public int Creates, Deletes; public bool Matches = true;
-        public Task<string> CreateAsync(VideoSegmentRow row, byte[] bytes, CancellationToken ct) { Creates++; items.Add((row.SessionId, row.Sequence), bytes); return Task.FromResult("test-etag"); }
+        public bool FailCreateOnce, FailAfterCreateOnce, FailDeletesOnce;
+        public Task<string?> FindAsync(VideoSegmentRow row, byte[] bytes, CancellationToken ct) => Task.FromResult(items.TryGetValue((row.SessionId, row.Sequence), out var existing) && existing.SequenceEqual(bytes) ? "test-etag" : null);
+        public Task<string> CreateAsync(VideoSegmentRow row, byte[] bytes, CancellationToken ct)
+        {
+            Creates++;
+            if (FailCreateOnce) { FailCreateOnce = false; throw new InvalidOperationException("ambiguous upload"); }
+            items[(row.SessionId, row.Sequence)] = bytes;
+            if (FailAfterCreateOnce) { FailAfterCreateOnce = false; throw new InvalidOperationException("ambiguous upload after blob"); }
+            return Task.FromResult("test-etag");
+        }
         public Task<byte[]?> ReadAsync(VideoSegmentRow row, CancellationToken ct) => Task.FromResult(items.GetValueOrDefault((row.SessionId, row.Sequence)));
-        public Task<bool> DeleteAsync(VideoSegmentRow row, CancellationToken ct) { Deletes++; if (Matches) items.Remove((row.SessionId, row.Sequence)); return Task.FromResult(Matches); }
+        public Task<bool> DeleteAsync(VideoSegmentRow row, CancellationToken ct)
+        {
+            Deletes++;
+            if (FailDeletesOnce) { FailDeletesOnce = false; throw new InvalidOperationException("transient storage failure"); }
+            if (Matches) items.Remove((row.SessionId, row.Sequence));
+            return Task.FromResult(Matches);
+        }
     }
     private static byte[] Segment(byte value = 1)
     {
@@ -108,5 +123,90 @@ public sealed class VideoSessionTests
         bytes[188] = 0; Assert.Equal("invalidPayload", (await Assert.ThrowsAsync<HomeException>(() => producer.UploadSegmentAsync(session.Id, ticket.UploadToken, 0, 2000, bytes.Length, new MemoryStream(bytes), default))).Code);
         auth.Allowed = false; Assert.Equal("forbidden", (await Assert.ThrowsAsync<HomeException>(() => producer.PublishPlaylistAsync(session.Id, ticket.UploadToken, [0], default))).Code);
         Assert.Equal(0, store.Creates);
+    }
+    [Fact]
+    public async Task FailedSegmentWithoutBlobCanRetryTheSameSequence()
+    {
+        var (connection, db, clock, house, user) = await Database(); await using var connScope = connection; await using var dbScope = db;
+        var auth = new Authorization(); var sessions = new VideoSessions(db, auth, clock); var session = await sessions.StartAsync(user, house, "camera", Guid.NewGuid().ToString(), Guid.NewGuid(), default); db.ChangeTracker.Clear();
+        await db.Commands.Where(x => x.CommandId == session.CommandId).ExecuteUpdateAsync(x => x.SetProperty(c => c.DispatchedAtUtc, clock.Now));
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Video:UploadBaseUrl"] = "https://example.invalid" }).Build();
+        var ticket = await new VideoProducerTickets(db, config, clock).PrepareAsync(await db.Commands.AsNoTracking().SingleAsync(), default); db.ChangeTracker.Clear();
+        var store = new Storage { FailCreateOnce = true }; var producer = new VideoProducer(db, auth, store, clock); var bytes = Segment();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => producer.UploadSegmentAsync(session.Id, ticket.UploadToken, 0, 2000, bytes.Length, new MemoryStream(bytes), default));
+        db.ChangeTracker.Clear();
+        Assert.Equal("failed", (await db.VideoSegments.AsNoTracking().SingleAsync()).State);
+        Assert.Equal(1, store.Creates);
+        var retried = await producer.UploadSegmentAsync(session.Id, ticket.UploadToken, 0, 2000, bytes.Length, new MemoryStream(bytes), default);
+        Assert.Equal("ready", retried.Status);
+        Assert.Equal(2, store.Creates);
+        db.ChangeTracker.Clear();
+        Assert.Equal("ready", (await db.VideoSegments.AsNoTracking().SingleAsync()).State);
+    }
+    [Fact]
+    public async Task AmbiguousBlobIsAdoptedWithoutUploadingItAgain()
+    {
+        var (connection, db, clock, house, user) = await Database(); await using var connScope = connection; await using var dbScope = db;
+        var auth = new Authorization(); var sessions = new VideoSessions(db, auth, clock); var session = await sessions.StartAsync(user, house, "camera", Guid.NewGuid().ToString(), Guid.NewGuid(), default); db.ChangeTracker.Clear();
+        await db.Commands.Where(x => x.CommandId == session.CommandId).ExecuteUpdateAsync(x => x.SetProperty(c => c.DispatchedAtUtc, clock.Now));
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Video:UploadBaseUrl"] = "https://example.invalid" }).Build();
+        var ticket = await new VideoProducerTickets(db, config, clock).PrepareAsync(await db.Commands.AsNoTracking().SingleAsync(), default); db.ChangeTracker.Clear();
+        var store = new Storage { FailAfterCreateOnce = true }; var producer = new VideoProducer(db, auth, store, clock); var bytes = Segment();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => producer.UploadSegmentAsync(session.Id, ticket.UploadToken, 0, 2000, bytes.Length, new MemoryStream(bytes), default));
+        db.ChangeTracker.Clear();
+        Assert.Equal("failed", (await db.VideoSegments.AsNoTracking().SingleAsync()).State);
+        var retried = await producer.UploadSegmentAsync(session.Id, ticket.UploadToken, 0, 2000, bytes.Length, new MemoryStream(bytes), default);
+        Assert.Equal("ready", retried.Status);
+        Assert.Equal(1, store.Creates);
+        db.ChangeTracker.Clear();
+        var row = await db.VideoSegments.AsNoTracking().SingleAsync();
+        Assert.Equal("ready", row.State);
+        Assert.Equal("test-etag", row.BlobETag);
+    }
+    [Fact]
+    public async Task CleanupRetriesTransientStorageFailures()
+    {
+        var (connection, db, clock, house, user) = await Database(); await using var connScope = connection; await using var dbScope = db;
+        var auth = new Authorization(); var sessions = new VideoSessions(db, auth, clock); var session = await sessions.StartAsync(user, house, "camera", Guid.NewGuid().ToString(), Guid.NewGuid(), default); db.ChangeTracker.Clear();
+        await db.Commands.Where(x => x.CommandId == session.CommandId).ExecuteUpdateAsync(x => x.SetProperty(c => c.DispatchedAtUtc, clock.Now));
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Video:UploadBaseUrl"] = "https://example.invalid" }).Build();
+        var ticket = await new VideoProducerTickets(db, config, clock).PrepareAsync(await db.Commands.AsNoTracking().SingleAsync(), default); db.ChangeTracker.Clear();
+        var store = new Storage { FailDeletesOnce = true }; var producer = new VideoProducer(db, auth, store, clock); var bytes = Segment();
+        await producer.UploadSegmentAsync(session.Id, ticket.UploadToken, 0, 2000, bytes.Length, new MemoryStream(bytes), default); db.ChangeTracker.Clear();
+        await sessions.CloseAsync(user, house, session.Id, default); db.ChangeTracker.Clear();
+        clock.Now = clock.Now.AddSeconds(31);
+        await new VideoCleanup(db, store, clock).RunOnceAsync(default); db.ChangeTracker.Clear();
+        var afterFailure = await db.VideoSegments.AsNoTracking().SingleAsync();
+        Assert.Null(afterFailure.DeletedAtUtc); Assert.Null(afterFailure.CleanupError);
+        await new VideoCleanup(db, store, clock).RunOnceAsync(default); db.ChangeTracker.Clear();
+        Assert.NotNull((await db.VideoSegments.AsNoTracking().SingleAsync()).DeletedAtUtc);
+    }
+    [Fact]
+    public async Task MembersCanViewButNotStartOrCloseVideo()
+    {
+        var (connection, db, clock, house, user) = await Database(); await using var connScope = connection; await using var dbScope = db;
+        var auth = new Authorization(); var sessions = new VideoSessions(db, auth, clock);
+        var session = await sessions.StartAsync(user, house, "camera", Guid.NewGuid().ToString(), Guid.NewGuid(), default); db.ChangeTracker.Clear();
+        auth.Control = false; auth.View = true;
+        Assert.NotNull(await sessions.GetAsync(user, house, session.Id, default));
+        Assert.Equal("forbidden", (await Assert.ThrowsAsync<HomeException>(() => sessions.CloseAsync(user, house, session.Id, default))).Code);
+        Assert.Equal("forbidden", (await Assert.ThrowsAsync<HomeException>(() => new VideoSessions(db, auth, clock).StartAsync(user, house, "camera", Guid.NewGuid().ToString(), Guid.NewGuid(), default))).Code);
+        auth.View = false;
+        Assert.Equal("forbidden", (await Assert.ThrowsAsync<HomeException>(() => new VideoPlayback(db, sessions, new Storage(), clock).PlaylistAsync(user, house, session.Id, default))).Code);
+    }
+    [Fact]
+    public async Task ClosingSessionExpiresUnconfirmedStartVideoAndUnlocksCamera()
+    {
+        var (connection, db, clock, house, user) = await Database(); await using var connScope = connection; await using var dbScope = db;
+        var auth = new Authorization(); var sessions = new VideoSessions(db, auth, clock);
+        var first = await sessions.StartAsync(user, house, "camera", Guid.NewGuid().ToString(), Guid.NewGuid(), default); db.ChangeTracker.Clear();
+        await sessions.CloseAsync(user, house, first.Id, default); db.ChangeTracker.Clear();
+        var command = await db.Commands.AsNoTracking().SingleAsync();
+        Assert.Equal("expired", command.Status);
+        Assert.False(command.Active);
+        Assert.Contains("\"reasonCode\":\"expired\"", command.ResultJson);
+        var second = await sessions.StartAsync(user, house, "camera", Guid.NewGuid().ToString(), Guid.NewGuid(), default);
+        Assert.Equal("connecting", second.Status);
+        Assert.NotEqual(first.Id, second.Id);
     }
 }

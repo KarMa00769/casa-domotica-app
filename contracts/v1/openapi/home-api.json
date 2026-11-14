@@ -520,6 +520,504 @@
           }
         }
       }
+    },
+    "/houses/{houseId}/video/sessions": {
+      "post": {
+        "operationId": "startVideoSession",
+        "summary": "Start one short-lived private video session",
+        "description": "Creates a durable StartVideo order and a private session bound to the requesting user session and house. A 202 means connecting, not live. Only one active session per house is allowed.",
+        "security": [
+          {
+            "userBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/houseId"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "../schemas/video-start-request.json"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Session accepted and connecting; no stream URL is returned before real producer progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/video-session.json"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/houses/{houseId}/video/sessions/by-key/{key}": {
+      "get": {
+        "operationId": "getVideoSessionByKey",
+        "summary": "Recover an owned video session by its idempotency key",
+        "description": "Never starts a second producer or repeats a physical action. Returns 404 when the key is unknown or belongs to another user session.",
+        "security": [
+          {
+            "userBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/houseId"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owned session state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/video-session.json"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/houses/{houseId}/video/sessions/{sessionId}": {
+      "get": {
+        "operationId": "getVideoSession",
+        "summary": "Read an owned private video session",
+        "security": [
+          {
+            "userBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/houseId"
+            }
+          },
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owned session state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/video-session.json"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "closeVideoSession",
+        "summary": "Close an owned private video session",
+        "description": "Idempotent close. Playback and producer writes stop immediately; storage cleanup is asynchronous.",
+        "security": [
+          {
+            "userBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/houseId"
+            }
+          },
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/video-session.json"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/houses/{houseId}/video/sessions/{sessionId}/playlist.m3u8": {
+      "get": {
+        "operationId": "getVideoPlaylist",
+        "summary": "Read the server-generated private HLS playlist",
+        "description": "Requires the authenticated viewer Bearer token. Returns 404 when there is no recent real playlist or segment. Relative segment URLs only; no external or device-supplied URLs.",
+        "security": [
+          {
+            "userBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/houseId"
+            }
+          },
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private HLS playlist.",
+            "content": {
+              "application/vnd.apple.mpegurl": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/houses/{houseId}/video/sessions/{sessionId}/segments/{sequence}.ts": {
+      "get": {
+        "operationId": "getVideoSegment",
+        "summary": "Read one private MPEG-TS segment",
+        "description": "Requires the authenticated viewer Bearer token. The segment must be ready, not deleted, and belong to an active unexpired session.",
+        "security": [
+          {
+            "userBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "houseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/houseId"
+            }
+          },
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/uuid"
+            }
+          },
+          {
+            "name": "sequence",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 119
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private MPEG-TS segment.",
+            "content": {
+              "video/mp2t": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "video/mp2t"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/internal/video/{sessionId}/segments/{sequence}": {
+      "post": {
+        "operationId": "uploadVideoSegment",
+        "summary": "Upload one bounded MPEG-TS segment with the producer ticket",
+        "description": "The device appends a strictly sequential segment using the upload URL and one-time token received in StartVideo. The server validates the one-time token hash, session state, sequential order, exact Content-Length, MPEG-TS packet alignment, size and total session limits.",
+        "servers": [
+          {
+            "url": "http://localhost:5002",
+            "description": "Local dev"
+          },
+          {
+            "url": "https://i9n-home-karma26.azurewebsites.net",
+            "description": "Azure development"
+          }
+        ],
+        "security": [
+          {
+            "videoProducerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/uuid"
+            }
+          },
+          {
+            "name": "sequence",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 119
+            }
+          },
+          {
+            "name": "X-Segment-Duration-Ms",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 250,
+              "maximum": 10000
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "video/mp2t": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "video/mp2t"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Segment stored or idempotently recovered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/video-segment-upload-result.json"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/internal/video/{sessionId}/playlist": {
+      "post": {
+        "operationId": "publishVideoPlaylist",
+        "summary": "Publish the current contiguous HLS window",
+        "description": "The device supplies only ascending segment numbers. The server verifies every referenced segment is ready and generates the playlist itself.",
+        "servers": [
+          {
+            "url": "http://localhost:5002",
+            "description": "Local dev"
+          },
+          {
+            "url": "https://i9n-home-karma26.azurewebsites.net",
+            "description": "Azure development"
+          }
+        ],
+        "security": [
+          {
+            "videoProducerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "../schemas/video-playlist-request.json"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Playlist window accepted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -533,6 +1031,12 @@
         "type": "apiKey",
         "in": "header",
         "name": "X-Capture-Token"
+      },
+      "videoProducerToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Video-Token",
+        "description": "One-time producer secret delivered by Home through the authenticated StartVideo direct method. Only its SHA-256 hash is stored."
       }
     },
     "responses": {
