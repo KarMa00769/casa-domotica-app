@@ -1,6 +1,6 @@
 # Casa Domótica — aplicación Android
 
-React Native, Expo Router y TypeScript. La aplicación exige una sesión para entrar a las pantallas y muestra estados vacíos hasta recibir información de servicios reales. Identidad, Casa y el Asistente de lectura tienen APIs publicadas en Azure. El modo de seguridad se consulta a través de Casa; el servicio completo de Seguridad, cámara y Notificaciones sigue pendiente.
+React Native, Expo Router y TypeScript. La aplicación exige una sesión para entrar a las pantallas y muestra estados vacíos hasta recibir información de servicios reales. Identidad, Casa, Seguridad y el Asistente de lectura tienen APIs publicadas en Azure. La cámara usa sesiones privadas con playlist y segmentos HLS autenticados; sin cámara física no hay transmisión. Notificaciones, miembros y biometría siguen pendientes.
 
 ## Ejecutar
 
