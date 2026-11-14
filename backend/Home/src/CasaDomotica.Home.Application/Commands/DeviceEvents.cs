@@ -42,7 +42,8 @@ public static class DeviceEvents
                 case "CommandResult":
                     Exact(payload, ["commandId", "status", "type", "reasonCode", "reason", "snapshot", "stateRevision", "eventId", "correlationId"]);
                     String(payload, "commandId", 128);
-                    if (payload.GetProperty("type").GetString() is not ("SetLight" or "SetLightingMode" or "SetSecurityMode" or "OpenDoor" or "CaptureImage")) Invalid();
+                    var commandType = payload.GetProperty("type").GetString();
+                    if (commandType is not ("SetLight" or "SetLightingMode" or "SetSecurityMode" or "OpenDoor" or "CaptureImage" or "StartVideo")) Invalid();
                     var status = payload.GetProperty("status").GetString()!;
                     if (!Results.Contains(status)) Invalid();
                     if (payload.TryGetProperty("eventId", out var pid) && pid.GetGuid() != id || payload.TryGetProperty("correlationId", out var pc) && pc.GetGuid() != correlation) Invalid();
@@ -50,9 +51,16 @@ public static class DeviceEvents
                     {
                         if (payload.GetProperty("reasonCode").ValueKind != JsonValueKind.Null || payload.TryGetProperty("reason", out var reason) && reason.ValueKind != JsonValueKind.Null) Invalid();
                         var snapshot = payload.GetProperty("snapshot");
-                        Exact(snapshot, ["lightOn", "lightingMode", "source", "appliedAtUtc"]);
-                        _ = snapshot.GetProperty("lightOn").GetBoolean();
-                        if (snapshot.GetProperty("lightingMode").GetString() is not ("auto" or "manual") || snapshot.GetProperty("source").GetString() != "device" || (snapshot.GetProperty("appliedAtUtc").GetDateTimeOffset().Offset != TimeSpan.Zero || snapshot.GetProperty("appliedAtUtc").GetDateTimeOffset() > occurred.AddSeconds(5)) || payload.GetProperty("stateRevision").GetInt64() < 0) Invalid();
+                        if (commandType == "StartVideo")
+                        {
+                            if (snapshot.ValueKind != JsonValueKind.Null || payload.GetProperty("stateRevision").ValueKind != JsonValueKind.Null) Invalid();
+                        }
+                        else
+                        {
+                            Exact(snapshot, ["lightOn", "lightingMode", "source", "appliedAtUtc"]);
+                            _ = snapshot.GetProperty("lightOn").GetBoolean();
+                            if (snapshot.GetProperty("lightingMode").GetString() is not ("auto" or "manual") || snapshot.GetProperty("source").GetString() != "device" || (snapshot.GetProperty("appliedAtUtc").GetDateTimeOffset().Offset != TimeSpan.Zero || snapshot.GetProperty("appliedAtUtc").GetDateTimeOffset() > occurred.AddSeconds(5)) || payload.GetProperty("stateRevision").GetInt64() < 0) Invalid();
+                        }
                     }
                     else
                     {

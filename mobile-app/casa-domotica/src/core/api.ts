@@ -1,5 +1,5 @@
 import { saveRefreshToken, readRefreshToken, deleteRefreshToken } from './secureSession';
-import type { CapabilityResource, Command, Entry, Filters, HomeStatus, Page, Profile, Security, SensorReading, ServiceExtensions, Session } from './models';
+import type { CameraSession, CapabilityResource, Command, Entry, Filters, HomeStatus, Page, Profile, Security, SensorReading, ServiceExtensions, Session } from './models';
 
 export class ServiceError extends Error {
   constructor(message: string, public status = 0, public correlationId?: string, public definitelyNotApplied = false) { super(message); }
@@ -65,6 +65,29 @@ async function rotate() {
   try { await acceptSession(await request<Session>(identityUrl, '/identity/auth/refresh', 'POST', { refreshToken: previous.refreshToken }, false), expectedVersion); }
   catch (error) { if (sessionVersion === expectedVersion) { clearSession(); onExpired(); } throw error; }
 }
+async function authorizedToken() {
+  if (!session) throw new ServiceError('Inicia sesión para consultar tu casa.', 401, undefined, true);
+  if (Date.now() >= expiresAt) {
+    if (!refresh) refresh = rotate().finally(() => { refresh = null; });
+    await refresh;
+  }
+  if (!session) throw new ServiceError('Inicia sesión para consultar tu casa.', 401, undefined, true);
+  return session.accessToken;
+}
+function videoSessionValue(value: unknown): CameraSession {
+  if (!value || typeof value !== 'object') throw new ServiceError('La sesión de video recibida no es compatible.');
+  const item = value as Record<string, unknown>;
+  const status = String(item.status);
+  if (typeof item.id !== 'string' || !item.id || !['connecting', 'live', 'ended', 'failed'].includes(status) || typeof item.expiresAtUtc !== 'string' || !Number.isFinite(Date.parse(item.expiresAtUtc)) || typeof item.commandId !== 'string' || !item.commandId) throw new ServiceError('La sesión de video recibida no es compatible.');
+  const streamUrl = item.streamUrl ?? undefined;
+  const streamType = item.streamType ?? undefined;
+  if (status === 'live') {
+    if (typeof streamUrl !== 'string' || !streamUrl.startsWith('https://') || streamType !== 'hls') throw new ServiceError('La sesión de video recibida no es compatible.');
+  } else if (streamUrl !== undefined || streamType !== undefined) {
+    throw new ServiceError('La sesión de video recibida no es compatible.');
+  }
+  return { id: item.id, status: status as CameraSession['status'], expiresAtUtc: item.expiresAtUtc, commandId: item.commandId, streamUrl: streamUrl as string | undefined, streamType: streamType as 'hls' | undefined };
+}
 export const api = {
   async restore() {
     const expectedVersion = sessionVersion;
@@ -121,10 +144,25 @@ export const api = {
   },
   async captureImageSource(houseId: string, id: string) {
     if (!securityUrl) throw new ServiceError('Falta configurar la dirección del servicio.', 0, undefined, true);
-    if (!session) throw new ServiceError('Inicia sesión para consultar tu casa.', 401, undefined, true);
-    if (Date.now() >= expiresAt) { if (!refresh) refresh = rotate().finally(() => { refresh = null; }); await refresh; }
-    if (!session) throw new ServiceError('Inicia sesión para consultar tu casa.', 401, undefined, true);
-    return { uri: `${securityUrl.replace(/\/$/, '')}/api/v1/security/houses/${encodeURIComponent(houseId)}/captures/${encodeURIComponent(id)}/content`, headers: { Authorization: `Bearer ${session.accessToken}` } };
+    const token = await authorizedToken();
+    return { uri: `${securityUrl.replace(/\/$/, '')}/api/v1/security/houses/${encodeURIComponent(houseId)}/captures/${encodeURIComponent(id)}/content`, headers: { Authorization: `Bearer ${token}` } };
+  },
+  async startVideo(houseId: string, resourceId: string, key: string) {
+    return videoSessionValue(await request<unknown>(homeUrl, `/houses/${encodeURIComponent(houseId)}/video/sessions`, 'POST', { resourceId, idempotencyKey: key }));
+  },
+  async videoSession(houseId: string, sessionId: string) {
+    return videoSessionValue(await request<unknown>(homeUrl, `/houses/${encodeURIComponent(houseId)}/video/sessions/${encodeURIComponent(sessionId)}`));
+  },
+  async videoByKey(houseId: string, key: string) {
+    return videoSessionValue(await request<unknown>(homeUrl, `/houses/${encodeURIComponent(houseId)}/video/sessions/by-key/${encodeURIComponent(key)}`));
+  },
+  async stopVideo(houseId: string, sessionId: string) {
+    return videoSessionValue(await request<unknown>(homeUrl, `/houses/${encodeURIComponent(houseId)}/video/sessions/${encodeURIComponent(sessionId)}`, 'DELETE'));
+  },
+  async videoSource(houseId: string, sessionId: string) {
+    if (!homeUrl) throw new ServiceError('Falta configurar la dirección del servicio.', 0, undefined, true);
+    const token = await authorizedToken();
+    return { uri: `${homeUrl.replace(/\/$/, '')}/api/v1/houses/${encodeURIComponent(houseId)}/video/sessions/${encodeURIComponent(sessionId)}/playlist.m3u8`, headers: { Authorization: `Bearer ${token}` } };
   },
   analyzeCapture: (houseId: string, id: string) => request<{ id: string; status: string }>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/captures/${encodeURIComponent(id)}/analysis`, 'POST'),
   deleteCapture: (houseId: string, id: string) => request<{ id: string; status: string }>(securityUrl, `/security/houses/${encodeURIComponent(houseId)}/captures/${encodeURIComponent(id)}`, 'DELETE'),

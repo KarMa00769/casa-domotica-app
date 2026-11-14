@@ -35,7 +35,7 @@ public interface IDispatchQueue
     Task CompleteAsync(CommandRow command, string status, string code, string reason, bool onlyIfUnclaimed, CancellationToken ct);
 }
 
-public sealed class DeviceDispatcher(IDispatchQueue queue, IDeviceTransport transport, IUserAuthorizer authorizer, TimeProvider clock, ICaptureUploadTickets? captureTickets = null) : IDeviceDispatcher
+public sealed class DeviceDispatcher(IDispatchQueue queue, IDeviceTransport transport, IUserAuthorizer authorizer, TimeProvider clock, ICaptureUploadTickets? captureTickets = null, IVideoProducerTickets? videoTickets = null) : IDeviceDispatcher
 {
     public async Task<bool> DispatchNextAsync(CancellationToken ct)
     {
@@ -43,7 +43,7 @@ public sealed class DeviceDispatcher(IDispatchQueue queue, IDeviceTransport tran
         await queue.ExpireAsync(now, ct);
         var command = await queue.NextAsync(now, ct);
         if (command is null) return await queue.HasPendingAsync(ct);
-        var action = command.Type switch { "SetLight" or "SetLightingMode" => "home:control:lights", "SetSecurityMode" => "home:control:security", "OpenDoor" => "home:control:door", "CaptureImage" => "home:control:capture", _ => null };
+        var action = command.Type switch { "SetLight" or "SetLightingMode" => "home:control:lights", "SetSecurityMode" => "home:control:security", "OpenDoor" => "home:control:door", "CaptureImage" or "StartVideo" => "home:control:capture", _ => null };
         var allowed = false;
         try { if (action is not null) allowed = await authorizer.CheckAsync(new(command.UserId, command.SessionId), command.HouseId, action, command.CorrelationId, ct); }
         catch (HomeException error) when (error.Code == "sessionRevoked") { }
@@ -61,12 +61,28 @@ public sealed class DeviceDispatcher(IDispatchQueue queue, IDeviceTransport tran
         }
         using var payload = JsonDocument.Parse(command.PayloadJson);
         object commandPayload = payload.RootElement;
-        if (command.Type == "CaptureImage")
+        try
         {
-            // The random upload secret is stored only as a hash and is delivered once
-            // to the authenticated IoT device after the durable dispatch claim.
-            var ticket = await (captureTickets ?? throw new HomeException("unavailable", "Capture upload service is not configured.")).PrepareAsync(command, ct);
-            commandPayload = new { captureId = ticket.CaptureId, uploadUrl = ticket.Url, uploadToken = ticket.Token, uploadExpiresAtUtc = ticket.ExpiresAtUtc };
+            if (command.Type == "CaptureImage")
+            {
+                // The random upload secret is stored only as a hash and is delivered once
+                // to the authenticated IoT device after the durable dispatch claim.
+                var ticket = await (captureTickets ?? throw new HomeException("unavailable", "Capture upload service is not configured.")).PrepareAsync(command, ct);
+                commandPayload = new { captureId = ticket.CaptureId, uploadUrl = ticket.Url, uploadToken = ticket.Token, uploadExpiresAtUtc = ticket.ExpiresAtUtc };
+            }
+            else if (command.Type == "StartVideo")
+            {
+                var ticket = await (videoTickets ?? throw new HomeException("unavailable", "Video producer service is not configured.")).PrepareAsync(command, ct);
+                commandPayload = new { sessionId = ticket.SessionId, uploadUrl = ticket.UploadUrl, uploadToken = ticket.UploadToken, uploadExpiresAtUtc = ticket.ExpiresAtUtc };
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception)
+        {
+            // The durable claim happened, but no device call was made. Mark the order
+            // failed instead of leaving it pending with a dispatch timestamp forever.
+            await queue.CompleteAsync(command, "failed", "failed", "The device ticket could not be prepared before dispatch.", false, ct);
+            return true;
         }
         if (clock.GetUtcNow() >= command.ExpiresAtUtc)
         {

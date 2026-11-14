@@ -27,7 +27,8 @@
         "SetLightingMode",
         "SetSecurityMode",
         "OpenDoor",
-        "CaptureImage"
+        "CaptureImage",
+        "StartVideo"
       ]
     },
     "commandSequence": {
@@ -194,6 +195,47 @@
             ],
             "properties": {
               "captureId": {
+                "$ref": "common.json#/$defs/uuid"
+              },
+              "uploadUrl": {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^https://",
+                "maxLength": 2048
+              },
+              "uploadToken": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$"
+              },
+              "uploadExpiresAtUtc": {
+                "$ref": "common.json#/$defs/dateTimeUtc"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "StartVideo"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "sessionId",
+              "uploadUrl",
+              "uploadToken",
+              "uploadExpiresAtUtc"
+            ],
+            "properties": {
+              "sessionId": {
                 "$ref": "common.json#/$defs/uuid"
               },
               "uploadUrl": {

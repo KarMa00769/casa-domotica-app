@@ -316,6 +316,88 @@
       "status": 200,
       "schema": "security-entry.json",
       "fixture": "security/capture.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/video/sessions",
+      "method": "post",
+      "direction": "request",
+      "security": "userBearerAuth",
+      "schema": "video-start-request.json",
+      "fixture": "home-api/video-start-request.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/video/sessions",
+      "method": "post",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 202,
+      "schema": "video-session.json",
+      "fixture": "home-api/video-session-connecting.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/video/sessions/by-key/{key}",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "video-session.json",
+      "fixture": "home-api/video-session-live.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/video/sessions/{sessionId}",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "video-session.json",
+      "fixture": "home-api/video-session-live.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/video/sessions/{sessionId}",
+      "method": "delete",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200,
+      "schema": "video-session.json",
+      "fixture": "home-api/video-session-ended.json"
+    },
+    {
+      "apiPath": "/houses/{houseId}/video/sessions/{sessionId}/playlist.m3u8",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200
+    },
+    {
+      "apiPath": "/houses/{houseId}/video/sessions/{sessionId}/segments/{sequence}.ts",
+      "method": "get",
+      "direction": "response",
+      "security": "userBearerAuth",
+      "status": 200
+    },
+    {
+      "apiPath": "/internal/video/{sessionId}/segments/{sequence}",
+      "method": "post",
+      "direction": "response",
+      "security": "videoProducerToken",
+      "status": 200,
+      "schema": "video-segment-upload-result.json",
+      "fixture": "video-producer/segment-result.json"
+    },
+    {
+      "apiPath": "/internal/video/{sessionId}/playlist",
+      "method": "post",
+      "direction": "request",
+      "security": "videoProducerToken",
+      "schema": "video-playlist-request.json",
+      "fixture": "video-producer/playlist-valid.json"
+    },
+    {
+      "apiPath": "/internal/video/{sessionId}/playlist",
+      "method": "post",
+      "direction": "response",
+      "security": "videoProducerToken",
+      "status": 204
     }
   ]
 }

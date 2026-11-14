@@ -51,7 +51,10 @@ EXPECTED_MANIFEST = {
         "command-result/rejected-unauthorized.json",
         "command-result/session-revoked.json",
         "command-result/unknown-crash.json",
+        "command-result/start-video-executed.json",
+        "command-result/start-video-unknown.json",
         "device-command/capture-image.json",
+        "device-command/start-video.json",
         "device-command/expired.json",
         "device-command/open-door.json",
         "device-command/set-light-off.json",
@@ -74,6 +77,11 @@ EXPECTED_MANIFEST = {
         "home-api/command-response-pending-replay.json",
         "home-api/identity-unavailable-response.json",
         "home-api/status-response.json",
+        "home-api/video-start-request.json",
+        "home-api/video-session-connecting.json",
+        "home-api/video-session-live.json",
+        "home-api/video-session-ended.json",
+        "home-api/video-session-failed.json",
         "identity/jwks.json",
         "identity/login-request.json",
         "identity/login-response.json",
@@ -87,6 +95,7 @@ EXPECTED_MANIFEST = {
         "jwt/user-access-token.json",
         "negative-mutants/bad-uuid.json",
         "negative-mutants/capture-image-missing-id.json",
+        "negative-mutants/device-command-start-video-missing-token.json",
         "negative-mutants/command-result-executed-missing-snapshot.json",
         "negative-mutants/command-result-executed-missing-stateRevision.json",
         "negative-mutants/command-result-executed-with-reasonCode.json",
@@ -96,6 +105,8 @@ EXPECTED_MANIFEST = {
         "negative-mutants/command-result-rejected-inconsistent-reasonCode.json",
         "negative-mutants/command-result-rejected-no-reasonCode.json",
         "negative-mutants/command-result-unknown-no-reasonCode.json",
+        "negative-mutants/command-result-start-video-executed-with-snapshot.json",
+        "negative-mutants/command-result-start-video-executed-with-stateRevision.json",
         "negative-mutants/device-command-missing-deviceId.json",
         "negative-mutants/device-command-missing-sequence.json",
         "negative-mutants/duplicate-keys.json",
@@ -105,12 +116,17 @@ EXPECTED_MANIFEST = {
         "negative-mutants/home-command-resource-status-mismatch.json",
         "negative-mutants/home-command-resource-terminal-null.json",
         "negative-mutants/home-command-resource-type-mismatch.json",
+        "negative-mutants/video-session-live-without-url.json",
         "negative-mutants/invalid-json.json",
         "negative-mutants/jwt-bad-audience.json",
         "negative-mutants/jwt-service-assertion-ttl-too-long.json",
         "telemetry-envelope/command-result.json",
         "telemetry-envelope/motion-detected.json",
+        "telemetry-envelope/start-video-executed.json",
         "telemetry-envelope/telemetry-reported.json",
+        "video-producer/playlist-gap.json",
+        "video-producer/playlist-valid.json",
+        "video-producer/segment-result.json",
     ]
 }
 
@@ -190,12 +206,16 @@ def semantic_check(path, fixture):
             if not isinstance(reason_code, str):
                 errors.append(f"{status} requires non-null reasonCode")
         if status == "executed":
-            snap = data.get("snapshot") or {}
-            required = {"lightOn", "lightingMode", "source", "appliedAtUtc"}
-            if not required.issubset(snap.keys()):
-                errors.append("executed snapshot missing required fields")
-            if not isinstance(data.get("stateRevision"), int):
-                errors.append("executed requires integer stateRevision")
+            if data.get("type") == "StartVideo":
+                if data.get("snapshot") is not None or data.get("stateRevision") is not None:
+                    errors.append("StartVideo executed must have null snapshot/stateRevision")
+            else:
+                snap = data.get("snapshot") or {}
+                required = {"lightOn", "lightingMode", "source", "appliedAtUtc"}
+                if not required.issubset(snap.keys()):
+                    errors.append("executed snapshot missing required fields")
+                if not isinstance(data.get("stateRevision"), int):
+                    errors.append("executed requires integer stateRevision")
         if status == "pending":
             if data.get("snapshot") is not None or data.get("stateRevision") is not None:
                 errors.append("pending must have null snapshot/stateRevision")
@@ -229,16 +249,38 @@ def semantic_check(path, fixture):
         payload = data.get("payload", {})
         pstatus = payload.get("status")
         if pstatus == "executed":
-            if not isinstance(payload.get("stateRevision"), int):
-                errors.append("envelope CommandResult executed requires integer stateRevision")
-            snap = payload.get("snapshot") or {}
-            if not {"lightOn", "lightingMode", "source", "appliedAtUtc"}.issubset(snap.keys()):
-                errors.append("envelope CommandResult executed snapshot incomplete")
+            if payload.get("type") == "StartVideo":
+                if payload.get("snapshot") is not None or payload.get("stateRevision") is not None:
+                    errors.append("envelope StartVideo executed must have null snapshot/stateRevision")
+            else:
+                if not isinstance(payload.get("stateRevision"), int):
+                    errors.append("envelope CommandResult executed requires integer stateRevision")
+                snap = payload.get("snapshot") or {}
+                if not {"lightOn", "lightingMode", "source", "appliedAtUtc"}.issubset(snap.keys()):
+                    errors.append("envelope CommandResult executed snapshot incomplete")
             if payload.get("reasonCode") is not None:
                 errors.append("envelope CommandResult executed reasonCode must be null")
         if pstatus in ("rejected", "expired", "unknown", "failed"):
             if not isinstance(payload.get("reasonCode"), str):
                 errors.append(f"envelope CommandResult {pstatus} requires non-null reasonCode")
+
+    if schema == "video-session.json":
+        status = data.get("status")
+        if status == "live":
+            url = data.get("streamUrl")
+            if not isinstance(url, str) or not url.startswith("https://"):
+                errors.append("live video session requires an https streamUrl")
+            if data.get("streamType") != "hls":
+                errors.append("live video session requires streamType=hls")
+        elif status in ("connecting", "ended", "failed"):
+            if data.get("streamUrl") is not None or data.get("streamType") is not None:
+                errors.append(f"{status} video session must have null streamUrl/streamType")
+
+    if schema == "video-playlist-request.json":
+        segments = data.get("segments")
+        if isinstance(segments, list) and all(isinstance(value, int) for value in segments) and segments:
+            if segments != list(range(segments[0], segments[0] + len(segments))):
+                errors.append("playlist segments must be contiguous and ascending")
 
     if schema == "jwt-contract.json":
         payload = data.get("payload", {})

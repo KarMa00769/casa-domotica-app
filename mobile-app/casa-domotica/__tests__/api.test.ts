@@ -112,3 +112,28 @@ it('rejects incompatible resource data instead of enabling a control', async () 
   await login(); fetchMock.mockResolvedValueOnce(response([{ resourceId: 'door', kind: 'unexpected', deviceReportedAtUtc: null, pendingCommand: null }]));
   await expect(api.resources('house')).rejects.toThrow('Los recursos recibidos no son compatibles.');
 });
+it('starts a private video session as connecting without inventing a stream URL', async () => {
+  await login(); fetchMock.mockResolvedValueOnce(response({ id: 'video', status: 'connecting', expiresAtUtc: '2026-11-13T00:03:00Z', commandId: 'cmd-video', streamUrl: null, streamType: null }, 202));
+  await expect(api.startVideo('house', 'camera', 'video-key')).resolves.toEqual({ id: 'video', status: 'connecting', expiresAtUtc: '2026-11-13T00:03:00Z', commandId: 'cmd-video', streamUrl: undefined, streamType: undefined });
+  const call = fetchMock.mock.calls[2];
+  expect(call[0]).toBe('https://home.example/api/v1/houses/house/video/sessions');
+  expect(JSON.parse(call[1].body)).toEqual({ resourceId: 'camera', idempotencyKey: 'video-key' });
+  expect(call[1].headers.Authorization).toBe('Bearer test-access');
+});
+it('rejects a live video session without a protected HLS URL', async () => {
+  await login(); fetchMock.mockResolvedValueOnce(response({ id: 'video', status: 'live', expiresAtUtc: '2026-11-13T00:03:00Z', commandId: 'cmd-video', streamUrl: null, streamType: null }));
+  await expect(api.videoSession('house', 'video')).rejects.toThrow('La sesión de video recibida no es compatible.');
+});
+it('builds an authenticated private HLS source without putting the token in the URL', async () => {
+  await login();
+  const source = await api.videoSource('house', 'video');
+  expect(source.uri).toBe('https://home.example/api/v1/houses/house/video/sessions/video/playlist.m3u8');
+  expect(source.uri).not.toContain('test-access');
+  expect(source.headers.Authorization).toBe('Bearer test-access');
+});
+it('closes a private video session with an explicit authenticated DELETE', async () => {
+  await login(); fetchMock.mockResolvedValueOnce(response({ id: 'video', status: 'ended', expiresAtUtc: '2026-11-13T00:03:00Z', commandId: 'cmd-video', streamUrl: null, streamType: null }));
+  await expect(api.stopVideo('house', 'video')).resolves.toMatchObject({ status: 'ended', streamUrl: undefined });
+  expect(fetchMock.mock.calls[2][0]).toBe('https://home.example/api/v1/houses/house/video/sessions/video');
+  expect(fetchMock.mock.calls[2][1].method).toBe('DELETE');
+});

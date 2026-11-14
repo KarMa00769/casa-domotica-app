@@ -28,6 +28,7 @@ builder.Services.AddHomeInfrastructure(builder.Configuration);
 builder.Services.AddScoped<HomeOperations>();
 builder.Services.AddScoped<CapabilityOperations>();
 builder.Services.AddHostedService<CommandWorker>(); builder.Services.AddHostedService<OutboxWorker>();
+builder.Services.AddHostedService<VideoCleanupWorker>();
 builder.Services.AddSingleton<HouseSubscriptions>(); builder.Services.AddScoped<IStateNotifier, SignalRStateNotifier>();
 builder.Services.AddSignalR().AddAzureSignalR(options =>
 {
@@ -69,6 +70,7 @@ app.Use(ContractProblems.Correlate);
 app.UseExceptionHandler();
 app.UseStatusCodePages(ContractProblems.WriteStatus); app.UseCors(); app.UseAuthentication(); app.UseAuthorization();
 app.MapHealthChecks("/health");
+app.MapVideoEndpoints();
 app.MapPost("/internal/captures/{captureId:guid}/upload", async (Guid captureId, HttpContext context, CaptureUploadService upload, CancellationToken ct) =>
 {
     if (!context.Request.Headers.TryGetValue("X-Capture-Token", out var values) || values.Count != 1) throw new HomeException("unauthorized", "Capture upload is not authorized.");
