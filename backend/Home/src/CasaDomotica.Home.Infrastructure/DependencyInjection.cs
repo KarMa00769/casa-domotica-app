@@ -22,6 +22,10 @@ public static class DependencyInjection
         services.AddScoped<ICaptureUploadTickets, CaptureUploadTickets>();
         services.AddScoped<IPrivateCaptureStore, PrivateCaptureStore>();
         services.AddScoped<CaptureUploadService>();
+        services.AddScoped<VideoSessions>();
+        services.AddScoped<IVideoProducerTickets, VideoProducerTickets>();
+        services.AddScoped<IPrivateVideoStore, PrivateVideoStore>();
+        services.AddScoped<VideoProducer>(); services.AddScoped<VideoPlayback>(); services.AddScoped<VideoCleanup>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<RuntimeWakeups>(); services.AddSingleton<BusConnection>(); services.AddScoped<OutboxPublisher>();
         services.AddScoped<IDeviceDispatcher, DeviceDispatcher>();

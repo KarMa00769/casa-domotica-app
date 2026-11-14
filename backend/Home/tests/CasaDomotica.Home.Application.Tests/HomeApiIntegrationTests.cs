@@ -46,7 +46,7 @@ public sealed class HomeApiIntegrationTests
                     services.RemoveAll<DbContextOptions<HomeDb>>(); services.RemoveAll<IDbContextOptionsConfiguration<HomeDb>>(); services.RemoveAll<HomeDb>();
                     services.AddDbContext<HomeDb>(options => options.UseSqlite(Connection));
                     services.RemoveAll<IUserAuthorizer>(); services.AddScoped<IUserAuthorizer>(_ => new TestAuthorizer(House, Admin, Resident));
-                    foreach (var descriptor in services.Where(x => x.ServiceType == typeof(IHostedService) && (x.ImplementationType == typeof(CommandWorker) || x.ImplementationType == typeof(OutboxWorker))).ToArray()) services.Remove(descriptor);
+                    foreach (var descriptor in services.Where(x => x.ServiceType == typeof(IHostedService) && (x.ImplementationType == typeof(CommandWorker) || x.ImplementationType == typeof(OutboxWorker) || x.ImplementationType == typeof(VideoCleanupWorker))).ToArray()) services.Remove(descriptor);
                 });
             });
             Client = Factory.CreateClient();
