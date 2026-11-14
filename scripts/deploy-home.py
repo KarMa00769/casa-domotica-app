@@ -46,23 +46,38 @@ def public_key(value, directory, label):
     result = subprocess.run(['openssl', 'pkey', '-in', str(path), '-pubout'], capture_output=True, text=True, check=True)
     return result.stdout
 
-def verify_routes(base):
-    """Verify current protected routes without creating sessions or sending device data."""
+def verify_routes(base, timeout=120):
+    """Verify current protected routes without creating sessions or sending device data.
+
+    App Service can return 404/503 while a new instance is warming up, even after
+    /ready responds. Retry those transient statuses, but never accept 200.
+    """
     checks = [
         ('capture upload', 'POST', f'/internal/captures/{uuid.uuid4()}/upload', b''),
         ('video session', 'GET', f'/api/v1/houses/{uuid.uuid4()}/video/sessions/{uuid.uuid4()}', None),
         ('video playlist', 'GET', f'/api/v1/houses/{uuid.uuid4()}/video/sessions/{uuid.uuid4()}/playlist.m3u8', None),
         ('video segment', 'POST', f'/internal/video/{uuid.uuid4()}/segments/0', b''),
     ]
-    for name, method, path, body in checks:
-        request = urllib.request.Request(base.rstrip('/') + path, data=body, method=method)
-        try:
-            urllib.request.urlopen(request, timeout=20).close()
-        except urllib.error.HTTPError as error:
-            if error.code == 401:
-                continue
-            raise RuntimeError(f'{name} route returned {error.code}; expected 401')
-        raise RuntimeError(f'{name} route unexpectedly allowed an unauthenticated request')
+    pending = list(checks)
+    deadline = time.time() + timeout
+    while pending and time.time() < deadline:
+        remaining = []
+        for name, method, path, body in pending:
+            request = urllib.request.Request(base.rstrip('/') + path, data=body, method=method)
+            try:
+                urllib.request.urlopen(request, timeout=20).close()
+            except urllib.error.HTTPError as error:
+                if error.code == 401:
+                    continue
+                if error.code in (404, 503):
+                    remaining.append((name, method, path, body))
+                    continue
+                raise RuntimeError(f'{name} route returned {error.code}; expected 401')
+            raise RuntimeError(f'{name} route unexpectedly allowed an unauthenticated request')
+        pending = remaining
+        if pending: time.sleep(5)
+    if pending:
+        raise RuntimeError('protected routes did not return 401 before timeout: ' + ', '.join(name for name, _, _, _ in pending))
     print('Home protected capture and video routes verified.', flush=True)
 
 def run_operator(environment, *arguments):
