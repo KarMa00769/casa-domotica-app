@@ -21,7 +21,8 @@ def get(path, token=None):
         with urllib.request.urlopen(urllib.request.Request(base + path, headers=headers), timeout=90) as response:
             return response.status, json.loads(response.read())
     except urllib.error.HTTPError as error:
-        return error.code, None
+        content = error.read()
+        return error.code, json.loads(content) if content else None
 
 def post(path, body, token):
     headers = {'Accept': 'application/json', 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token}
@@ -58,7 +59,16 @@ def main():
         status, _ = post(f'/houses/{account["houseId"]}/resources/{missing}/commands', body, session['accessToken'])
         assert status == 404, f'Unknown resource returned {status}'
         assert get(f'/houses/{account["houseId"]}/commands/by-key/{key}', session['accessToken'])[0] == 404, 'Unknown resource must never create an order'
-        print(f'Authorized resources returned {len(items)} mappings; another house and an unknown device were rejected without an order.')
+        future_key = str(uuid.uuid4())
+        future_deadline = (datetime.now(timezone.utc) + timedelta(seconds=30)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        assert get(f'/houses/{account["houseId"]}/commands/by-key/{future_key}?expiresAtUtc={future_deadline}', session['accessToken'])[0] == 404, 'Unexpired by-key query must return 404'
+        expired_key = str(uuid.uuid4())
+        past_deadline = (datetime.now(timezone.utc) - timedelta(seconds=5)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        exp_status, exp_problem = get(f'/houses/{account["houseId"]}/commands/by-key/{expired_key}?expiresAtUtc={past_deadline}', session['accessToken'])
+        assert exp_status == 422 and (exp_problem or {}).get('code') == 'requestExpired', f'Expired by-key query returned {exp_status}'
+        exp_persisted_status, exp_persisted_problem = get(f'/houses/{account["houseId"]}/commands/by-key/{expired_key}', session['accessToken'])
+        assert exp_persisted_status == 422 and (exp_persisted_problem or {}).get('code') == 'requestExpired', f'Persisted expired key returned {exp_persisted_status}'
+        print(f'Authorized resources returned {len(items)} mappings; another house, unknown device and expired command recovery tombstones behaved correctly.')
         status, _ = identity.call('/auth/logout', 'POST', {'refreshToken': session['refreshToken']}, session['accessToken'])
         assert status == 204, f'Logout returned {status}'
         revoked = True

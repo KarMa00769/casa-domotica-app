@@ -26,7 +26,7 @@ function useApplication() {
     return () => { mounted = false; };
   }, []);
   const reload = useCallback(async () => {
-    if (!house) return;
+    if (!house) throw new Error('Inicia sesión y selecciona una casa para consultar este servicio.');
     const current = version.current;
     setLoading(true);
     try {
@@ -34,18 +34,25 @@ function useApplication() {
       if (current !== version.current) return;
       if (!validHome(value, house.houseId)) throw new Error('El estado recibido no es compatible.');
       setHome(previous => mergeHome(previous, value)); setError(''); setConnected(true); setStateAvailable(true);
-    } catch (e) { if (current === version.current) { setError(e instanceof ServiceError && e.status === 404 ? 'La casa aún no ha enviado un reporte de estado.' : (e as Error).message); setConnected(e instanceof ServiceError && e.status > 0); setStateAvailable(false); } }
+    } catch (e) {
+      if (current === version.current) {
+        setError(e instanceof ServiceError && e.status === 404 ? 'La casa aún no ha enviado un reporte de estado.' : (e as Error).message);
+        setConnected(e instanceof ServiceError && e.status > 0);
+        setStateAvailable(false);
+      }
+      throw e;
+    }
     finally { if (current === version.current) setLoading(false); }
   }, [house]);
   useEffect(() => {
-    void reload();
-    const unsubscribe = onHouseChanged(() => void reload());
+    if (house) void reload().catch(() => {});
+    const unsubscribe = onHouseChanged(() => { if (house) void reload().catch(() => {}); });
     let stopRealtime: (() => void) | undefined;
     try { if (house) stopRealtime = services().subscribe?.(house.houseId, notifyHouseChanged); } catch { /* Optional service is not connected yet. */ }
-    const interval = setInterval(() => { if (AppState.currentState === 'active') void reload(); }, 15000);
-    const subscription = AppState.addEventListener('change', value => { if (value === 'active') void reload(); });
+    const interval = setInterval(() => { if (house && AppState.currentState === 'active') void reload().catch(() => {}); }, 15000);
+    const subscription = AppState.addEventListener('change', value => { if (house && value === 'active') void reload().catch(() => {}); });
     return () => { clearInterval(interval); subscription.remove(); unsubscribe(); stopRealtime?.(); };
-  }, [reload]);
+  }, [house, reload]);
   async function login(email: string, password: string) { try { const p = await api.login(email, password); version.current++; setHome(null); setStateAvailable(false); setProfile(p); setError(''); } catch (error) { if (!hasSession()) clear(); throw error; } }
   async function logout() { try { await api.logout(); } finally { clear(); } }
   const stale = !home || Date.now() - Date.parse(home.updatedAtUtc) > 60000;

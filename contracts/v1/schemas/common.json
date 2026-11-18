@@ -154,7 +154,13 @@
             "rateLimited",
             "notFound",
             "conflict",
-            "badRequest"
+            "badRequest",
+            "pendingCommand",
+            "manualModeRequired",
+            "duplicateChanged",
+            "deviceOffline",
+            "requestExpired",
+            "noReport"
           ]
         }
       },

@@ -135,6 +135,9 @@
           "409": {
             "$ref": "#/components/responses/Conflict"
           },
+          "422": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           },
@@ -337,6 +340,14 @@
             "schema": {
               "$ref": "../schemas/common.json#/$defs/uuid"
             }
+          },
+          {
+            "name": "expiresAtUtc",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "../schemas/common.json#/$defs/dateTimeUtc"
+            }
           }
         ],
         "responses": {
@@ -350,6 +361,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -358,6 +372,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -460,7 +477,12 @@
         "summary": "Upload one bounded image using its one-time device ticket",
         "servers": [
           {
-            "url": "https://i9n-home-karma26.azurewebsites.net"
+            "url": "http://localhost:5002",
+            "description": "Local dev"
+          },
+          {
+            "url": "https://i9n-home-karma26.azurewebsites.net",
+            "description": "Azure development"
           }
         ],
         "security": [

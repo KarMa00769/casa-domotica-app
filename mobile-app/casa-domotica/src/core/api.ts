@@ -2,9 +2,17 @@ import { saveRefreshToken, readRefreshToken, deleteRefreshToken } from './secure
 import type { CameraSession, CapabilityResource, Command, Entry, Filters, HomeStatus, Page, Profile, Security, SensorReading, ServiceExtensions, Session } from './models';
 
 export class ServiceError extends Error {
-  constructor(message: string, public status = 0, public correlationId?: string, public definitelyNotApplied = false) { super(message); }
+  constructor(message: string, public status = 0, public correlationId?: string, public definitelyNotApplied = false, public code?: string) { super(message); }
 }
 export const missingService = () => new ServiceError('Este servicio todavía no está conectado.', 0, undefined, true);
+const preAdmissionCodes = new Set(['badRequest', 'invalidCredential', 'sessionRevoked', 'forbidden', 'notFound', 'noReport', 'requestExpired', 'manualModeRequired', 'pendingCommand', 'duplicateChanged', 'deviceOffline']);
+const problemMessages: Record<string, string> = {
+  manualModeRequired: 'Cambia la luz a modo manual antes de encenderla o apagarla.',
+  pendingCommand: 'Ya hay una orden en curso para este recurso. Consulta el estado antes de continuar.',
+  deviceOffline: 'El dispositivo no tiene un reporte reciente. Actualiza el estado de la casa.',
+  duplicateChanged: 'La clave de operación ya se utilizó con otra solicitud.',
+  requestExpired: 'La solicitud venció antes de ser admitida. Intenta de nuevo.',
+};
 const identityUrl = process.env.EXPO_PUBLIC_IDENTITY_URL ?? '';
 const homeUrl = process.env.EXPO_PUBLIC_HOME_URL ?? '';
 const securityUrl = process.env.EXPO_PUBLIC_SECURITY_URL ?? '';
@@ -41,8 +49,11 @@ async function request<T>(base: string, path: string, method = 'GET', body?: unk
     if (!response.ok) {
       const problem = await response.json().catch(() => ({}));
       if (response.status === 401 && authenticated && requestVersion === sessionVersion) { clearSession(); onExpired(); }
+      const code = typeof problem.code === 'string' ? problem.code : undefined;
       const messages: Record<number, string> = { 401: 'La sesión expiró o las credenciales no son válidas.', 403: 'No tienes permiso para esta acción.', 409: 'La operación está en conflicto. Actualiza el estado antes de continuar.', 501: 'El backend aún no implementa esta función.' };
-      throw new ServiceError(messages[response.status] ?? 'El servicio no pudo completar la solicitud.', response.status, problem.correlationId, [400, 401, 403, 404, 422, 501].includes(response.status));
+      const message = (code && problemMessages[code]) ?? messages[response.status] ?? 'El servicio no pudo completar la solicitud.';
+      const definitelyNotApplied = [400, 401, 403, 404, 422, 501].includes(response.status) || (!!code && preAdmissionCodes.has(code));
+      throw new ServiceError(message, response.status, problem.correlationId, definitelyNotApplied, code);
     }
     if (response.status === 204) return undefined as T;
     return await response.json() as T;
@@ -118,8 +129,7 @@ export const api = {
     if (!Array.isArray(values) || values.some(value => !value || typeof value.resourceId !== 'string' || !value.resourceId || !['security', 'door', 'camera'].includes(value.kind) || !Object.prototype.hasOwnProperty.call(value, 'deviceReportedAtUtc') || !Object.prototype.hasOwnProperty.call(value, 'pendingCommand') || value.deviceReportedAtUtc !== null && !Number.isFinite(Date.parse(value.deviceReportedAtUtc)) || value.pendingCommand !== null && (!value.pendingCommand?.commandId || !['pending', 'unknown'].includes(value.pendingCommand.status)))) throw new ServiceError('Los recursos recibidos no son compatibles.');
     return values;
   },
-  capability: (houseId: string, resourceId: string, type: 'SetSecurityMode' | 'OpenDoor' | 'CaptureImage', payload: { mode: 'armed' | 'disarmed' } | Record<string, never>, key: string) => {
-    const expiresAtUtc = new Date(Date.now() + (type === 'OpenDoor' ? 10000 : 30000)).toISOString();
+  capability: (houseId: string, resourceId: string, type: 'SetSecurityMode' | 'OpenDoor' | 'CaptureImage', payload: { mode: 'armed' | 'disarmed' } | Record<string, never>, key: string, expiresAtUtc = new Date(Date.now() + (type === 'OpenDoor' ? 10000 : 30000)).toISOString()) => {
     return request<Command>(homeUrl, `/houses/${encodeURIComponent(houseId)}/resources/${encodeURIComponent(resourceId)}/commands`, 'POST', { type, payload, idempotencyKey: key, expiresAtUtc });
   },
   async security(houseId: string) {
@@ -174,7 +184,7 @@ export const api = {
     if (!value || typeof value.text !== 'string' || !value.text.trim() || value.updatedAtUtc !== null && !Number.isFinite(Date.parse(value.updatedAtUtc))) throw new ServiceError('La respuesta del asistente no es compatible.');
     return { text: value.text, updatedAtUtc: value.updatedAtUtc ?? undefined };
   },
-  light: (houseId: string, lightId: string, type: 'SetLight' | 'SetLightingMode', payload: { on: boolean } | { mode: 'manual' | 'auto' }, key: string) => request<Command>(homeUrl, `/houses/${encodeURIComponent(houseId)}/lights/${encodeURIComponent(lightId)}/commands`, 'POST', { type, payload, idempotencyKey: key }),
+  light: (houseId: string, lightId: string, type: 'SetLight' | 'SetLightingMode', payload: { on: boolean } | { mode: 'manual' | 'auto' }, key: string, expiresAtUtc = new Date(Date.now() + 30000).toISOString()) => request<Command>(homeUrl, `/houses/${encodeURIComponent(houseId)}/lights/${encodeURIComponent(lightId)}/commands`, 'POST', { type, payload, idempotencyKey: key, expiresAtUtc }),
   command: (id: string) => request<Command>(homeUrl, `/commands/${encodeURIComponent(id)}`),
-  commandByKey: (houseId: string, key: string) => request<Command>(homeUrl, `/houses/${encodeURIComponent(houseId)}/commands/by-key/${encodeURIComponent(key)}`),
+  commandByKey: (houseId: string, key: string, expiresAtUtc?: string) => request<Command>(homeUrl, `/houses/${encodeURIComponent(houseId)}/commands/by-key/${encodeURIComponent(key)}${expiresAtUtc ? `?expiresAtUtc=${encodeURIComponent(expiresAtUtc)}` : ''}`),
 };

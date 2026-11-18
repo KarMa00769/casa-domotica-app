@@ -11,7 +11,7 @@
     "detail": { "type": "string" },
     "instance": { "type": "string" },
     "correlationId": { "$ref": "common.json#/$defs/uuid" },
-    "code": { "type": "string", "enum": ["invalidCredential", "forbidden", "sessionRevoked", "serviceUnavailable", "rateLimited", "notFound", "conflict", "badRequest"] }
+    "code": { "type": "string", "enum": ["invalidCredential", "forbidden", "sessionRevoked", "serviceUnavailable", "rateLimited", "notFound", "conflict", "badRequest", "pendingCommand", "manualModeRequired", "duplicateChanged", "deviceOffline", "requestExpired", "noReport"] }
   },
   "additionalProperties": false
 }

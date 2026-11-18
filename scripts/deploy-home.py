@@ -163,6 +163,8 @@ def main():
         try:
             print('Applying Home migration to Azure SQL.', flush=True)
             run_operator(environment, '--migrate', '--provision-runtime')
+            print('Verifying Azure SQL isolation, restart persistence and concurrency for expired command keys.', flush=True)
+            run_operator({**environment, 'ConnectionStrings__HomeDb': runtime_connection}, '--verify-sql-isolation')
         finally:
             az('sql', 'server', 'firewall-rule', 'delete', '--resource-group', GROUP, '--server', SERVER, '--name', rule, output=False)
         for index, address in enumerate(filter(None, app.get('outboundIpAddresses', '').split(','))):

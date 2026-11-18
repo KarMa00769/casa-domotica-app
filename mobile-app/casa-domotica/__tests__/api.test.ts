@@ -137,3 +137,63 @@ it('closes a private video session with an explicit authenticated DELETE', async
   expect(fetchMock.mock.calls[2][0]).toBe('https://home.example/api/v1/houses/house/video/sessions/video');
   expect(fetchMock.mock.calls[2][1].method).toBe('DELETE');
 });
+it('recovers a private video session by idempotency key without starting another session', async () => {
+  await login(); fetchMock.mockResolvedValueOnce(response({ id: 'video', status: 'connecting', expiresAtUtc: '2026-11-13T00:03:00Z', commandId: 'cmd-video', streamUrl: null, streamType: null }));
+  await expect(api.videoByKey('house', 'video-key')).resolves.toMatchObject({ id: 'video', status: 'connecting', streamUrl: undefined });
+  expect(fetchMock.mock.calls[2][0]).toBe('https://home.example/api/v1/houses/house/video/sessions/by-key/video-key');
+  expect(fetchMock.mock.calls[2][1].method).toBe('GET');
+});
+it.each([
+  ['manualModeRequired', 'Cambia la luz a modo manual antes de encenderla o apagarla.'],
+  ['pendingCommand', 'Ya hay una orden en curso para este recurso. Consulta el estado antes de continuar.'],
+  ['deviceOffline', 'El dispositivo no tiene un reporte reciente. Actualiza el estado de la casa.'],
+  ['duplicateChanged', 'La clave de operación ya se utilizó con otra solicitud.'],
+])('treats 409 pre-admission rejection %s as definitelyNotApplied with a specific message', async (code, message) => {
+  await login();
+  fetchMock.mockResolvedValueOnce(response({ status: 409, code, correlationId: 'corr-1' }, 409));
+  await expect(api.light('house', 'light', 'SetLight', { on: true }, 'key')).rejects.toMatchObject({
+    status: 409,
+    code,
+    correlationId: 'corr-1',
+    definitelyNotApplied: true,
+    message,
+  });
+});
+it('keeps generic 409 conflict and 503 serviceUnavailable as ambiguous (definitelyNotApplied: false)', async () => {
+  await login();
+  fetchMock.mockResolvedValueOnce(response({ status: 409, code: 'conflict', correlationId: 'corr-conflict' }, 409));
+  await expect(api.capability('house', 'door', 'OpenDoor', {}, 'key-1')).rejects.toMatchObject({
+    status: 409,
+    code: 'conflict',
+    definitelyNotApplied: false,
+  });
+  fetchMock.mockResolvedValueOnce(response({ status: 503, code: 'serviceUnavailable', correlationId: 'corr-503' }, 503));
+  await expect(api.capability('house', 'door', 'OpenDoor', {}, 'key-2')).rejects.toMatchObject({
+    status: 503,
+    code: 'serviceUnavailable',
+    definitelyNotApplied: false,
+  });
+});
+
+it('forwards an explicit expiresAtUtc verbatim on api.light and api.capability without renewing it', async () => {
+  await login();
+  const lightDeadline = '2026-11-18T12:00:30.000Z';
+  const doorDeadline = '2026-11-18T12:00:10.000Z';
+  fetchMock.mockResolvedValueOnce(response({ commandId: 'light-1', status: 'pending' }, 202));
+  await api.light('house', 'light', 'SetLight', { on: true }, 'key-light', lightDeadline);
+  fetchMock.mockResolvedValueOnce(response({ commandId: 'door-1', status: 'pending' }, 202));
+  await api.capability('house', 'door', 'OpenDoor', {}, 'key-door', doorDeadline);
+
+  expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toMatchObject({
+    idempotencyKey: 'key-light',
+    expiresAtUtc: lightDeadline,
+  });
+  expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toMatchObject({
+    idempotencyKey: 'key-door',
+    expiresAtUtc: doorDeadline,
+  });
+
+  fetchMock.mockResolvedValueOnce(response({ commandId: 'door-1', status: 'pending' }, 200));
+  await api.commandByKey('house', 'key-door', doorDeadline);
+  expect(fetchMock.mock.calls[4][0]).toBe('https://home.example/api/v1/houses/house/commands/by-key/key-door?expiresAtUtc=2026-11-18T12%3A00%3A10.000Z');
+});

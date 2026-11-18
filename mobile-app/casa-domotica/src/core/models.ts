@@ -16,30 +16,19 @@ export type Location = { latitude: number; longitude: number; label: string };
 export type SensorReading = { sensorId: string; name: string; value: number | boolean | string; unit?: string; occurredAtUtc: string; receivedAtUtc: string };
 export type CapabilityResource = { resourceId: string; kind: 'security' | 'door' | 'camera'; deviceReportedAtUtc: string | null; pendingCommand: Command | null };
 
-/** UI ports for services whose wire contracts are still awaiting backend agreement. */
+/** UI ports for future backend services (Stages 6-10). */
 export interface ServiceExtensions {
   subscribe?(houseId: string, invalidate: () => void): () => void;
-  list(kind: 'activity' | 'persons' | 'access' | 'captures' | 'members', houseId: string, filters: Filters): Promise<Page>;
-  detail(kind: 'activity' | 'persons' | 'access' | 'captures' | 'members', houseId: string, id: string): Promise<Entry>;
-  telemetry(houseId: string): Promise<SensorReading[]>;
-  security(houseId: string): Promise<Security>;
-  arm(houseId: string, armed: boolean, key: string): Promise<Command>;
-  openDoor(houseId: string, key: string): Promise<Command>;
-  command(id: string): Promise<Command>;
+  list(kind: 'persons' | 'members', houseId: string, filters: Filters): Promise<Page>;
+  detail(kind: 'persons' | 'members', houseId: string, id: string): Promise<Entry>;
   enroll(houseId: string, input: { name: string; method: 'face' | 'fingerprint'; validUntilUtc: string }): Promise<Enrollment>;
   enrollment(id: string): Promise<Enrollment>;
   captureEnrollment(id: string): Promise<Enrollment>;
   cancelEnrollment(id: string): Promise<Enrollment>;
   revoke(id: string): Promise<Entry>;
-  startCamera(houseId: string): Promise<CameraSession>;
-  cameraSession(id: string): Promise<CameraSession>;
-  stopCamera(id: string): Promise<void>;
-  capture(houseId: string, key: string): Promise<Entry>;
-  analyze(id: string): Promise<Entry>;
   location(houseId: string): Promise<Location>;
   preferences(houseId: string): Promise<Preferences>;
   savePreferences(houseId: string, value: Preferences): Promise<Preferences>;
   testEmail(houseId: string): Promise<{ id: string; status: string }>;
   invite(houseId: string, email: string, role: Role): Promise<Entry>;
-  ask(houseId: string, message: string): Promise<{ text: string; updatedAtUtc: string }>;
 }

@@ -12,7 +12,8 @@
     },
     "payload": { "type": "object" },
     "idempotencyKey": { "$ref": "common.json#/$defs/uuid" },
-    "correlationId": { "$ref": "common.json#/$defs/correlationId" }
+    "correlationId": { "$ref": "common.json#/$defs/correlationId" },
+    "expiresAtUtc": { "$ref": "common.json#/$defs/dateTimeUtc" }
   },
   "additionalProperties": false,
   "allOf": [
