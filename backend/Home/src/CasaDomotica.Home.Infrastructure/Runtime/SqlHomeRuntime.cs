@@ -28,7 +28,7 @@ public sealed class SqlHomeRuntime(HomeDb db, TimeProvider? clock = null) : IHom
     }
     private async Task<StoredCommand> PersistExpiredKeyAsync(Guid houseId, string key, DateTimeOffset deadline, DateTimeOffset now, CancellationToken ct)
     {
-        for (var attempt = 0; attempt < 3; attempt++)
+        for (var attempt = 0; attempt < 5; attempt++)
         {
             try
             {
@@ -47,14 +47,15 @@ public sealed class SqlHomeRuntime(HomeDb db, TimeProvider? clock = null) : IHom
                 await transaction.CommitAsync(ct);
                 throw new HomeException("requestExpired", "The request expired before admission.");
             }
-            catch (Exception ex) when (ex is DbUpdateException or SqlException)
+            catch (Exception ex) when (IsSqlRaceOrDeadlock(ex))
             {
                 db.ChangeTracker.Clear();
                 var afterRace = await db.Commands.AsNoTracking().SingleOrDefaultAsync(x => x.HouseId == houseId && x.IdempotencyKey == key, ct);
                 if (afterRace is not null) return Map(await ExpireOverdueAsync(afterRace, now, ct));
                 if (await db.ExpiredCommandKeys.AsNoTracking().AnyAsync(x => x.HouseId == houseId && x.IdempotencyKey == key, ct))
                     throw new HomeException("requestExpired", "The request expired before admission.");
-                if (attempt == 2) throw;
+                if (attempt < 4 && IsDeadlock(ex)) { await Task.Delay(15, ct); continue; }
+                if (attempt == 4) throw;
             }
         }
         throw new HomeException("requestExpired", "The request expired before admission.");
@@ -81,7 +82,7 @@ public sealed class SqlHomeRuntime(HomeDb db, TimeProvider? clock = null) : IHom
     }
     public async Task<StoredCommand> AdmitAsync(UserContext user, Guid houseId, string lightId, string type, string payloadJson, string requestHash, string key, Guid correlationId, DateTimeOffset requestedAt, DateTimeOffset expiresAt, CancellationToken ct)
     {
-        for (var attempt = 0; attempt < 3; attempt++)
+        for (var attempt = 0; attempt < 5; attempt++)
         {
             try
             {
@@ -111,11 +112,11 @@ public sealed class SqlHomeRuntime(HomeDb db, TimeProvider? clock = null) : IHom
                     throw new HomeException("requestExpired", "The request expired before admission.");
                 await transaction.CommitAsync(ct); return Map(row);
             }
-            catch (Exception ex) when (ex is DbUpdateException or SqlException)
+            catch (Exception ex) when (IsSqlRaceOrDeadlock(ex))
             {
                 var resolved = await TryResolveAdmitRaceAsync(houseId, lightId, key, requestHash, ct);
                 if (resolved is not null) return resolved;
-                if (attempt < 2 && IsDeadlock(ex)) continue;
+                if (attempt < 4 && IsDeadlock(ex)) { await Task.Delay(15, ct); continue; }
                 throw;
             }
         }
@@ -123,7 +124,7 @@ public sealed class SqlHomeRuntime(HomeDb db, TimeProvider? clock = null) : IHom
     }
     public async Task<StoredCommand> AdmitCapabilityAsync(UserContext user, Guid houseId, string resourceId, string type, string normalizedPayload, string requestHash, string key, Guid correlationId, DateTimeOffset requestedAt, DateTimeOffset expiresAt, CancellationToken ct)
     {
-        for (var attempt = 0; attempt < 3; attempt++)
+        for (var attempt = 0; attempt < 5; attempt++)
         {
             try
             {
@@ -161,11 +162,11 @@ public sealed class SqlHomeRuntime(HomeDb db, TimeProvider? clock = null) : IHom
                     throw new HomeException("requestExpired", "The request expired before admission.");
                 await transaction.CommitAsync(ct); return Map(row);
             }
-            catch (Exception ex) when (ex is DbUpdateException or SqlException)
+            catch (Exception ex) when (IsSqlRaceOrDeadlock(ex))
             {
                 var resolved = await TryResolveAdmitRaceAsync(houseId, resourceId, key, requestHash, ct);
                 if (resolved is not null) return resolved;
-                if (attempt < 2 && IsDeadlock(ex)) continue;
+                if (attempt < 4 && IsDeadlock(ex)) { await Task.Delay(15, ct); continue; }
                 throw;
             }
         }
@@ -186,5 +187,20 @@ public sealed class SqlHomeRuntime(HomeDb db, TimeProvider? clock = null) : IHom
             throw new HomeException("pendingCommand", "Reconcile the outstanding order before submitting another.");
         return null;
     }
-    private static bool IsDeadlock(Exception ex) => ex is SqlException { Number: 1205 } || ex.InnerException is SqlException { Number: 1205 };
+    private static bool IsSqlRaceOrDeadlock(Exception ex)
+    {
+        for (var cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is DbUpdateException or SqlException) return true;
+        }
+        return false;
+    }
+    private static bool IsDeadlock(Exception ex)
+    {
+        for (var cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is SqlException { Number: 1205 }) return true;
+        }
+        return false;
+    }
 }
