@@ -30,7 +30,7 @@ def main():
     if not any(model['name'] == 'casa-asistente-nano' and model['properties']['provisioningState'] == 'Succeeded' for model in models): raise RuntimeError('Configured assistant model is unavailable.')
     principal = az('webapp', 'identity', 'assign', '--resource-group', GROUP, '--name', APP)['principalId']
     az('role', 'assignment', 'create', '--assignee-object-id', principal, '--assignee-principal-type', 'ServicePrincipal', '--role', 'Cognitive Services OpenAI User', '--scope', ai['id'], output=False)
-    config = {'Services__IdentityUrl': 'https://i9n-identity-karma26.azurewebsites.net', 'Services__HomeUrl': 'https://i9n-home-karma26.azurewebsites.net', 'OpenAI__Endpoint': ai['properties']['endpoint'], 'OpenAI__Deployment': 'casa-asistente-nano', 'ASPNETCORE_ENVIRONMENT': 'Production', 'Logging__LogLevel__Default': 'Warning'}
+    config = {'Services__IdentityUrl': 'https://i9n-identity-karma26.azurewebsites.net', 'Services__HomeUrl': 'https://i9n-home-karma26.azurewebsites.net', 'Services__SecurityUrl': 'https://i9n-security-karma26.azurewebsites.net', 'OpenAI__Endpoint': ai['properties']['endpoint'], 'OpenAI__Deployment': 'casa-asistente-nano', 'ASPNETCORE_ENVIRONMENT': 'Production', 'Logging__LogLevel__Default': 'Warning'}
     with tempfile.TemporaryDirectory(prefix='casa-assistant-') as temporary:
         directory = Path(temporary)
         settings = directory / 'settings.json'; settings.write_text(json.dumps(config))

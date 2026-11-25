@@ -43,12 +43,16 @@ public sealed class SqlSecurityEventStore(SecurityDb db, TimeProvider clock) : I
                 db.Outbox.Add(new OutboxRow { EventId = outputId, Type = "AccessRecorded", BodyJson = body, CreatedAtUtc = clock.GetUtcNow() });
             }
         }
+        var now = clock.GetUtcNow();
+        var preferences = (change.Incident is not null || change.Capture is not null)
+            ? await db.Preferences.AsNoTracking().SingleOrDefaultAsync(x => x.HouseId == message.HouseId, ct)
+            : null;
         if (change.Incident is { } incident)
         {
             db.Incidents.Add(new IncidentRow { EventId = incident.EventId, HouseId = message.HouseId, RoomId = incident.RoomId, OccurredAtUtc = incident.OccurredAtUtc, ReceivedAtUtc = incident.ReceivedAtUtc });
             var outgoingId = Guid.NewGuid();
-            var body = JsonSerializer.Serialize(new { schemaVersion = 1, type = "SecurityIncidentCreated", eventId = outgoingId, correlationId = message.CorrelationId, houseId = message.HouseId, occurredAtUtc = incident.OccurredAtUtc, receivedAtUtc = incident.ReceivedAtUtc, payload = new { incidentId = incident.EventId, roomId = incident.RoomId } });
-            db.Outbox.Add(new OutboxRow { EventId = outgoingId, Type = "SecurityIncidentCreated", BodyJson = body, CreatedAtUtc = clock.GetUtcNow() });
+            var body = JsonSerializer.Serialize(new { schemaVersion = 1, type = "SecurityIncidentCreated", eventId = outgoingId, correlationId = message.CorrelationId, houseId = message.HouseId, occurredAtUtc = incident.OccurredAtUtc, receivedAtUtc = incident.ReceivedAtUtc, payload = new { incidentId = incident.EventId, roomId = incident.RoomId, capturesEnabled = preferences?.CapturesEnabled ?? false } });
+            db.Outbox.Add(new OutboxRow { EventId = outgoingId, Type = "SecurityIncidentCreated", BodyJson = body, CreatedAtUtc = now });
         }
         if (change.Capture is { } capture)
         {
@@ -56,7 +60,10 @@ public sealed class SqlSecurityEventStore(SecurityDb db, TimeProvider clock) : I
             if (existing is not null && (existing.HouseId != message.HouseId || existing.DeviceId != message.SourceDeviceId || existing.BlobName != capture.BlobName || existing.BlobETag != capture.BlobETag))
                 throw new InvalidDataException("Capture identifier was reused for another file.");
             if (existing is null)
-                db.Captures.Add(new CaptureRow { CaptureId = capture.CaptureId, HouseId = message.HouseId, DeviceId = message.SourceDeviceId, BlobName = capture.BlobName, BlobETag = capture.BlobETag, OccurredAtUtc = capture.OccurredAtUtc, ReceivedAtUtc = capture.ReceivedAtUtc });
+            {
+                var autoAnalyze = preferences?.AnalysisEnabled == true;
+                db.Captures.Add(new CaptureRow { CaptureId = capture.CaptureId, HouseId = message.HouseId, DeviceId = message.SourceDeviceId, BlobName = capture.BlobName, BlobETag = capture.BlobETag, OccurredAtUtc = capture.OccurredAtUtc, ReceivedAtUtc = capture.ReceivedAtUtc, AnalysisStatus = autoAnalyze ? "pending" : null, AnalysisRequestedAtUtc = autoAnalyze ? now : null });
+            }
         }
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);

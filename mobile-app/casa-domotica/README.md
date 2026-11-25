@@ -1,30 +1,29 @@
 # Casa Domótica — aplicación Android
 
-React Native, Expo Router y TypeScript. La aplicación exige una sesión para entrar a las pantallas y muestra estados vacíos hasta recibir información de servicios reales. Identidad, Casa, Seguridad y el Asistente de lectura tienen APIs publicadas en Azure. La cámara usa sesiones privadas con playlist y segmentos HLS autenticados; sin cámara física no hay transmisión. Notificaciones, miembros y biometría siguen pendientes.
+React Native, Expo Router y TypeScript. La aplicación exige sesión iniciada, guarda el token de renovación en `Expo SecureStore`, consulta todos los servicios reales (`Identity`, `Home`, `Security`, `Notifications` y `Assistant`) y se suscribe a SignalR (`/hubs/home`) con reconciliación REST tras cada reconexión o revocación de permisos.
 
 ## Ejecutar
 
-Usa las versiones de Node compatibles con `package.json` y Expo SDK 58. Ejecuta `npm ci`, `npm start` y abre Android con Expo; `npm run web` permite revisar la interfaz en navegador. Configura las variables de `.env.example` en un archivo `.env` local y reinicia Metro al cambiarlas. En navegador usa `localhost` y configura CORS del backend. En emulador Android usa `10.0.2.2`; en teléfono físico, la dirección accesible de tu servidor o `adb reverse` con localhost.
+Usa Node compatible con `package.json` y Expo SDK 58 (`npm ci`). Copia `.env.example` a `.env` o `.env.local` (fuera de Git) con URLs públicas HTTPS/HTTP hacia los backends o Azure API Management. Nunca coloques claves, secretos ni cadenas de conexión en variables `EXPO_PUBLIC_*`.
 
-La copia de trabajo ya tiene `.env.local` (excluido de Git) con las URL HTTPS reales de Identidad, Casa y Asistente. Para desarrollar contra servicios locales, ajusta ese archivo; `.env.local` tiene prioridad sobre `.env`. Reinicia Metro para aplicar cambios. No añadas claves, tokens o contraseñas a variables `EXPO_PUBLIC_*`.
+- En navegador: `npm run web` (configura `Cors:Origins` en los backends o APIM).
+- En emulador Android: usa `10.0.2.2` o las URLs HTTPS públicas desplegadas.
+- En teléfono físico: usa la URL pública HTTPS (APIM / App Service) o `adb reverse`.
 
-## Preparación para backend
+## Arquitectura adaptada (Etapa 10)
 
-- `src/core/api.ts`: HTTP, sesión, renovación, errores y rutas existentes de Identity/Home. No reintenta automáticamente órdenes físicas.
-- `src/core/models.ts`: modelos y puertos de servicios pendientes. Registra el adaptador real con `configureExtensions` antes de montar la aplicación. `requestService` permite reutilizar HTTP autenticado.
-- `src/core/events.ts`: invalidación de consultas al recibir notificaciones autorizadas. El adaptador `subscribe` gestiona la negociación y reconexión; después de reconectar debe invalidar para volver a consultar por REST.
-- `src/features/app`: pantallas, formularios y controles. No contienen credenciales ni acceso directo a IoT Hub.
-
-En Android, el token de renovación se guarda con Expo SecureStore; acceso y datos permanecen en memoria. En web, la sesión es solo en memoria. No se guardan contraseñas. El rol proviene del perfil autenticado; el servidor debe autorizar cada operación.
-
-Lee [la guía de conexión y los pendientes](docs/INTEGRACION.md). No confundir interfaces preparadas con integración ya probada.
+- `src/core/api.ts`: cliente HTTP unificado, renovación de sesión con `SecureStore`, manejo de `correlationId`, errores tipados (`definitelyNotApplied`) y recarga de permisos ante HTTP `403`.
+- `src/core/realtime.ts`: cliente SignalR JSON Hub v1 compatible con Azure SignalR Service (`/hubs/home/negotiate`), reconexión con backoff exponencial, invalidación ante `stateChanged`, limpieza inmediata ante `permissionRevoked` y reconciliación REST previa a desbloquear controles.
+- `src/core/state.tsx`: estado global con selección múltiple de casas (`selectHouse`), limpieza total de cachés y órdenes en memoria al cambiar cuenta/casa/rol, frescura estricta (`> 60 s` bloquea controles) y bloqueo durante reconciliación.
+- `eas.json` y `app.json`: perfiles reproducibles de compilación Android (`preview` para APK instalable y `production` para AAB). La generación local/en la nube de APK requiere Android SDK/Gradle local o cuenta EAS.
 
 ## Verificar
 
 ```sh
 npm run typecheck
 npm run lint
-npm test -- --watchman=false --runInBand
+npm test -- --no-watchman --runInBand
+npx expo export --platform android --output-dir /private/tmp/casa-android-stage10
 ```
 
-Las respuestas controladas existen exclusivamente en pruebas unitarias; no hay adaptador simulado ni datos ficticios en la aplicación.
+Las respuestas simuladas existen exclusivamente en `__tests__/`; la aplicación nunca inventa estados de la vivienda, ubicación ni evidencia.

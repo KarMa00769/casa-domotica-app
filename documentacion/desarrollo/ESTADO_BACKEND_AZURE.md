@@ -122,3 +122,119 @@ La consulta de telemetría de Casa y las correcciones de revocación se publicar
   - Pruebas unitarias/integración: `CasaDomotica.Home.sln` 58/58 (2 dominio, 56 aplicación); móvil 41/41 en 4 suites, TypeScript y ESLint sin errores.
   - Despliegue y Azure SQL real (`python3 scripts/deploy-home.py --deploy`): `--migrate`, `--provision-runtime`, `--verify-sql-isolation` en Azure SQL `HomeDb` con usuario `home_api`, actualización de Identity (`i9n-identity-karma26`) y Home (`i9n-home-karma26`), `/ready` 200 y rutas protegidas verificadas.
   - Pruebas HTTP reales en Azure: `python3 scripts/test-live-home.py` (telemetría real vacía, modo seguridad autorizado, recursos, casa ajena, dispositivo desconocido, expiración autoritativa y tombstones de `by-key`, rechazo de sesión revocada) y `python3 scripts/test-live-video.py` (rechazo sin token/recurso ausente sin fabricar sesiones ni streams) aprobadas.
+
+## Etapa 6 — software local preparado (pendiente de despliegue Azure), 20 de noviembre de 2026
+
+- Trabajo ejecutado únicamente en local (`/Users/karma007/integrador9nocuatri`), sin modificar ni desplegar recursos en Azure ni empujar a GitHub privado todavía.
+- **Seguridad (`backend/Security`):** migración `003_security_preferences.sql` y endpoints `GET/PUT /api/v1/security/houses/{houseId}/preferences` para `captures` y `analysis`.
+- **Notificaciones (`backend/Notifications`):** solución `CasaDomotica.Notifications.sln` en capas (`Domain`, `Application`, `Infrastructure`, `Functions`), migración `001_notifications.sql` (`NotificationsInbox`, `NotificationPreferences`, `NotificationDeliveries`), `AcsEmailProvider` con estados explícitos (`requested`, `accepted`, `failed`, `unknown`, `delivered`), consumidor `notifications-v1` y endpoints de preferencias, verificación/confirmación de destinatario, `test-email` idempotente y consulta de entrega.
+- **Contratos (`contracts/v1`):** `notifications-api.json`, actualización de `security-api.json`, esquemas `notification-preferences.json`, `notification-preferences-request.json`, `notification-delivery.json` y `security-preferences.json`, más fixtures correspondientes.
+- **Móvil (`mobile-app/casa-domotica`):** `.env.example` con `EXPO_PUBLIC_NOTIFICATIONS_URL`, modelos actualizados en `src/core/models.ts` (retirando `preferences`, `savePreferences` y `testEmail` de `ServiceExtensions`), métodos reales en `src/core/api.ts`, y `PreferencesScreen` en `src/features/app/screens.tsx` conectada para preferencias divididas (Seguridad + Notificaciones), verificación/confirmación de destinatario, envío de prueba con `Idempotency-Key` y consulta de estado del proveedor.
+- **Scripts preparados localmente:** `scripts/deploy-notifications.py` y `scripts/test-live-notifications.py` (verificación de sintaxis aprobada con `py_compile`, sin ejecutar en Azure).
+- **Verificaciones locales ejecutadas tras los cambios finales:**
+  - Contratos `v1`: 42/42 esquemas y OpenAPI, 104/104 fixtures, 54/54 vínculos de matriz, 6/6 casos adversariales rechazados y `test_service_authz_contract.py` aprobado.
+  - Backend `.NET 10`: Identity 29/29, Home 58/58, Security 19/19, Assistant 3/3 y Notifications 6/6 (todos con 0 fallos).
+  - Móvil: Jest 45/45 en 4 suites, `tsc --noEmit` sin errores, `eslint` sin errores y exportación Android (`npx expo export --platform android`, 1174 módulos).
+- **Pendiente para cierre en la nube de Etapa 6:** ejecutar `python3 scripts/deploy-security.py --deploy`, `python3 scripts/deploy-notifications.py --deploy`, `python3 scripts/test-live-security.py` y `python3 scripts/test-live-notifications.py` (y agregar `EXPO_PUBLIC_NOTIFICATIONS_URL` en `.env.local` al publicar), además de no enviar correos reales sin autorización explícita del usuario.
+
+## Etapa 7 — software local preparado (pendiente de despliegue Azure), 20 de noviembre de 2026
+
+- Trabajo ejecutado únicamente en local (`/Users/karma007/integrador9nocuatri`), manteniendo intactos los recursos en Azure y sin enviar correos reales ni exponer secretos.
+- **Migración SQL (`backend/Identity/migrations/002_members_and_tokens.sql`):**
+  - Agrega `EmailVerified bit NOT NULL DEFAULT(1)` en `dbo.IdentityUsers`.
+  - Crea `dbo.IdentityInvitations` (rol restringido a `resident`, `TokenHash varchar(64) UNIQUE`, `ExpiresAtUtc`, `AcceptedAtUtc`, `RevokedAtUtc`) y `dbo.IdentityPasswordResetTokens` (`TokenHash varchar(64) PK`, `ExpiresAtUtc`, `UsedAtUtc`).
+  - Actualizados `IdentityAdministration.MigrateAsync` (ejecución ordenada de todas las migraciones `.sql`) y `ProvisionRuntimeAsync` (permisos de datos sobre las nuevas tablas para `identity_api`).
+- **Dominio, aplicación e infraestructura de Identidad (`backend/Identity`):**
+  - Nuevas interfaces `IAccountStore` e `IAccountEmailSender` ([IAccountStore.cs](../../backend/Identity/src/CasaDomotica.Identity.Domain/Interfaces/IAccountStore.cs)), casos de uso en [AccountOperations.cs](../../backend/Identity/src/CasaDomotica.Identity.Application/Accounts/AccountOperations.cs), persistencia transaccional `IsolationLevel.Serializable` en [SqlAccountStore.cs](../../backend/Identity/src/CasaDomotica.Identity.Infrastructure/Persistence/SqlAccountStore.cs) y `NullAccountEmailSender` local en [NullAccountEmailSender.cs](../../backend/Identity/src/CasaDomotica.Identity.Infrastructure/Services/NullAccountEmailSender.cs).
+  - Reglas garantizadas:
+    - Solo el administrador de la casa puede listar miembros/invitaciones, invitar residentes (`role` fijo `resident`), revocar invitaciones pendientes o revocar membresías de residentes (nunca de administradores ni la propia).
+    - Revocar a un residente elimina su membresía y revoca de inmediato todas sus sesiones activas (`RevokedAt`), bloqueando tanto `IsActiveAsync` como `AuthorizeUser`.
+    - Los tokens opacos de invitación (72 h) y recuperación (15 min) se almacenan únicamente como hash SHA-256, son de un solo uso y validan correo destino.
+    - Los invitados nuevos definen contraseña (14–128 caracteres); los usuarios existentes verifican su contraseña actual sin restablecerla ni sobrescribirla.
+    - `POST /api/v1/identity/auth/password/change` verifica la contraseña actual, actualiza el hash PBKDF2 y revoca todas las sesiones activas.
+    - `POST /api/v1/identity/auth/password-reset/request` aplica trabajo de costo uniforme y siempre responde `202 Accepted` sin revelar si la cuenta existe o si su correo está verificado (protección contra enumeración); `confirm` exige cuenta habilitada y verificada, marca el token usado y revoca todas las sesiones activas.
+  - Rutas nuevas expuestas en [Program.cs](../../backend/Identity/src/CasaDomotica.Identity.Api/Program.cs) y normalización de `422 requestExpired` en [ContractProblems.cs](../../backend/Identity/src/CasaDomotica.Identity.Api/ContractProblems.cs).
+- **Contratos (`contracts/v1`):**
+  - 7 esquemas nuevos (`identity-members-response.json`, `identity-invitation-request.json`, `identity-invitation-created.json`, `identity-accept-invitation-request.json`, `identity-password-change-request.json`, `identity-password-reset-request.json`, `identity-password-reset-confirm.json`), actualización de `identity-api.json`, 7 fixtures y 7 vínculos en `matrix_links.json`.
+- **Móvil (`mobile-app/casa-domotica`):**
+  - [models.ts](../../mobile-app/casa-domotica/src/core/models.ts) y [api.ts](../../mobile-app/casa-domotica/src/core/api.ts): tipos y llamadas reales para `members`, `inviteResident`, `revokeInvitation`, `removeResident`, `acceptInvitation`, `changePassword`, `requestPasswordReset` y `confirmPasswordReset` (retirando `members` e `invite` de `ServiceExtensions`).
+  - [AppScreen.tsx](../../mobile-app/casa-domotica/src/features/app/AppScreen.tsx) y [screens.tsx](../../mobile-app/casa-domotica/src/features/app/screens.tsx): conectadas `MembersScreen`, `AcceptInvitationScreen` (desde Login, sin registro público), `PasswordRecoveryScreen` (desde Login) y sección `Cambiar contraseña` en `SettingsScreen` (cierra sesión al completar).
+- **Verificaciones locales ejecutadas tras los cambios finales:**
+  - Contratos `v1`: 49/49 esquemas y OpenAPI, 111/111 fixtures, 61/61 vínculos de matriz, 6/6 casos adversariales rechazados y `test_service_authz_contract.py` aprobado.
+  - Backend `.NET 10`: Identity 34/34 (2 dominio + 32 aplicación, incluyendo 5 pruebas nuevas en `AccountOperationsTests` con SQLite real), Home 58/58, Security 19/19, Assistant 3/3 y Notifications 6/6 (0 fallos).
+  - Móvil: Jest 47/47 en 4 suites, `tsc --noEmit` sin errores, `eslint` sin errores y exportación Android (`npx expo export --platform android`, 1174 módulos).
+- **Pendiente externo para cierre en la nube de Etapa 7:** ejecutar `python3 scripts/deploy-identity.py --deploy` para aplicar `002_members_and_tokens.sql` en Azure SQL y publicar `i9n-identity-karma26`, y configurar/autorizar el proveedor de correo si se desea envío real de enlaces/tokens de recuperación.
+
+## Etapa 8 — software local preparado (pendiente de despliegue Azure y aprobación Face), 20 de noviembre de 2026
+
+- Trabajo ejecutado únicamente en local (`/Users/karma007/integrador9nocuatri`), manteniendo intactos los recursos en Azure.
+- **Separación cuentas móviles vs acceso físico y migración SQL (`backend/Security/migrations/004_persons_and_biometrics.sql`):**
+  - Nuevas tablas `dbo.SecurityPersons` y `dbo.SecurityEnrollmentSessions` en `SecurityDb` (independientes de `IdentityUsers`), con permisos concedidos a `security_api` en `SecurityAdministration.ProvisionRuntimeAsync`.
+  - Reglas de dominio en [BiometricAccess.cs](../../backend/Security/src/CasaDomotica.Security.Domain/BiometricAccess.cs): toda persona inicia en estado `pending` (nunca `authorized` antes de completar un registro válido); el acceso físico solo se concede si `status == "authorized"`, no fue revocada ni purgada, `ValidUntilUtc > now` y la confianza es `>= 0.75`.
+- **Ciclo biométrico, Face y huella física ([BiometricOperations.cs](../../backend/Security/src/CasaDomotica.Security.Application/BiometricOperations.cs), [SqlBiometricStore.cs](../../backend/Security/src/CasaDomotica.Security.Infrastructure/SqlBiometricStore.cs), [AzureFaceBiometricProvider.cs](../../backend/Security/src/CasaDomotica.Security.Infrastructure/AzureFaceBiometricProvider.cs)):**
+  - Comprobación explícita de permisos de Azure Face (`GET /diagnostics/face` y `CheckAccessAsync`): sin `Face:IdentifyVerifyApproved=true` o ante `401/403` de Microsoft Limited Access, el enrolamiento y la verificación facial quedan bloqueados como dependencia externa (`faceAccessPendingApproval`) sin fingir autorización.
+  - Enrolamiento facial usa capturas privadas de Etapa 4 (`SecurityCaptures`) y exige confianza `>= 0.75`; si falla la confianza, elimina la referencia externa inmediatamente.
+  - Contrato de lector físico de huella (`fingerprint`): la sesión pasa a `acquiring` esperando plantilla del lector físico de Etapa 11 (nunca biometría del teléfono) y exige `confidence >= 0.75`.
+  - Expiración automática de sesiones de registro a los 15 minutos (`enrollmentExpired`), cancelación (`cancelled`) y revocación inmediata (`DELETE /persons/{personId}`).
+  - **Minimización, retención y eliminación biométrica:** `SecurityPersons` nunca guarda imágenes crudas ni plantillas binarias de huella, solo una referencia externa mínima (`BiometricReferenceId`). Al revocar una persona o vencer su vigencia (`BiometricRetentionWorker` / `PurgeExpiredAsync`), se borra `BiometricReferenceId`, `ConfidenceScore` y `EnrollmentCaptureId`, se registra `RetentionPurgedAtUtc` y se solicita `DeletePersonAsync` en Azure Face.
+- **Contratos (`contracts/v1`):**
+  - 6 esquemas nuevos (`security-person.json`, `security-persons-page.json`, `security-person-create-request.json`, `security-enrollment.json`, `security-person-enrollment-created.json`, `security-enrollment-capture-request.json`), actualización de `security-api.json`, 6 fixtures y 9 vínculos en `matrix_links.json`.
+- **Móvil (`mobile-app/casa-domotica`):**
+  - [models.ts](../../mobile-app/casa-domotica/src/core/models.ts) y [api.ts](../../mobile-app/casa-domotica/src/core/api.ts): métodos reales para diagnóstico Face, listado/detalle/revocación de personas y sesiones biométricas (retirando `persons`, `enroll`, `enrollment`, `captureEnrollment`, `cancelEnrollment` y `revoke` de `ServiceExtensions`).
+  - [AppScreen.tsx](../../mobile-app/casa-domotica/src/features/app/AppScreen.tsx) y [screens.tsx](../../mobile-app/casa-domotica/src/features/app/screens.tsx): conectadas `PersonsScreen`, `PersonDetailScreen` y `EnrollmentScreen` mostrando estado real de aprobación Face, progreso/cancelación y sin sustituir por biometría del teléfono.
+- **Verificaciones locales ejecutadas tras los cambios finales:**
+  - Contratos `v1`: 55/55 esquemas y OpenAPI, 117/117 fixtures, 70/70 vínculos de matriz, 6/6 casos adversariales rechazados y `test_service_authz_contract.py` aprobado.
+  - Backend `.NET 10`: Identity 34/34, Home 58/58, Security 23/23 (7 dominio + 16 infraestructura, incluidas 4 pruebas biométricas en `BiometricOperationsTests` y rutas HTTP en `SecurityApiTests`), Assistant 3/3 y Notifications 6/6 (0 fallos).
+  - Móvil: Jest 48/48 en 4 suites, `tsc --noEmit` sin errores, `eslint` sin errores y exportación Android (`npx expo export --platform android`, 1174 módulos).
+- **Pendiente externo:** aprobación de acceso limitado de Microsoft para Azure Face `Identify`/`Verify` (si se habilita reconocimiento facial en nube), despliegue de `Security` (`deploy-security.py --deploy`) y pruebas físicas del lector de huella/cámara en Etapa 11.
+
+## Etapa 9 — software local preparado (pendiente de despliegue Azure y ubicación real), 20 de noviembre de 2026
+
+Todo el avance de Etapa 9 se preparó y verificó en local dentro de `/Users/karma007/integrador9nocuatri` (sin despliegues a Azure, sin pushes a GitHub y sin coordenadas ni respuestas inventadas).
+
+- **Permiso administrativo `home:manage` (`Identity` y contratos):**
+  - Se agregó `"home:manage"` a `AdminActions` en `backend/Identity/src/CasaDomotica.Identity.Application/Authentication/AuthorizeUser.cs`, a la lista del cliente `"home"` en `backend/Identity/src/CasaDomotica.Identity.Application/Authentication/ServiceAuthorization.cs`, a `AuthorizationTests.cs` y a `contracts/v1/AUTORIZACION_SERVICIOS.md`.
+- **Ubicación real de la casa (`Home`):**
+  - Migración aditiva `backend/Home/migrations/007_house_location.sql` (`dbo.HomeLocations`) y permisos en `HomeAdministration.cs` + mapeo `Locations`/`HouseLocationRow` en `HomeDb.cs`.
+  - Endpoints en `backend/Home/src/CasaDomotica.Home.Api/Program.cs`: `GET /api/v1/houses/{houseId:guid}/location` (`home:read`, devuelve `404` mientras no existan coordenadas configuradas) y `PUT /api/v1/houses/{houseId:guid}/location` (`home:manage`, rechaza coordenadas inválidas o `0,0`).
+  - Prueba de integración `HouseLocationRemainsUnconfiguredUntilAdminSavesRealCoordinates` en `HomeApiIntegrationTests.cs`.
+- **Asistente completo de solo lectura (`Assistant`):**
+  - Servicio `backend/Assistant/AssistantOperations.cs` y cableado en `backend/Assistant/Program.cs` (`TimeProvider.System`, `GET /diagnostics/model` y `POST /ask`).
+  - Lecturas autorizadas con el token Bearer del usuario hacia Home (`status`, `telemetry`, `resources`) y Seguridad (`mode`, `activity` máx. 10, `incidents` máx. 5), contexto JSON minimizado con fecha UTC actual (`nowUtc`), respuesta honesta cuando no existen reportes sin invocar OpenAI, historial acotado (máximo 6 turnos solo `user`/`assistant`), defensa contra inyección de instrucciones y ausencia total de `tools` de control (solo lectura), más manejo de error `503` sin filtrar secretos ni detalles internos.
+  - Ampliación de `backend/Assistant.Tests/AuthorizationTests.cs` a 5 pruebas cubriendo autorización, casa ajena, ausencia de reportes, contexto minimizado Home+Seguridad, historial inválido, `503` y `/diagnostics/model`.
+- **Contratos `v1` y aplicación móvil:**
+  - Esquemas nuevos `home-location.json`, `home-location-request.json`, `assistant-ask-request.json` y `assistant-ask-response.json`; OpenAPI nuevo `openapi/assistant-api.json` y rutas `/houses/{houseId}/location` en `openapi/home-api.json`; fixtures y vínculos actualizados en `tests/validate_fixtures.py` y `tests/matrix_links.json`.
+  - En `mobile-app/casa-domotica`: modelos `AssistantTurn` y `Location` en `src/core/models.ts` (eliminando `location` de `ServiceExtensions`), clientes `location`, `saveLocation`, `ask(..., history)` y `assistantDiagnostics` en `src/core/api.ts`, pantallas reales `LocationScreen` (nunca solicita GPS ni precarga coordenadas ficticias) y `AssistantScreen` (historial <= 6 turnos, limpieza y diagnóstico del modelo) en `src/features/app/screens.tsx`, además de prueba en `__tests__/api.test.ts` (y `EXPO_PUBLIC_ASSISTANT_URL`).
+- **Verificaciones locales ejecutadas tras los cambios finales:**
+  - Contratos `v1`: 60/60 esquemas y OpenAPI (`Total: 60, failures: 0`), 121/121 fixtures (`Shape mismatches: 0, Semantic mismatches: 0`), 75/75 vínculos de matriz verificados, 6/6 casos adversariales rechazados y `test_service_authz_contract.py` aprobado (1 test OK).
+  - Backend `.NET 10`: Identity 35/35 (2 dominio + 33 aplicación), Home 59/59 (2 dominio + 57 aplicación), Security 23/23 (7 dominio + 16 infraestructura), Assistant 5/5 y Notifications 6/6 (0 fallos, 0 omitidas).
+  - Móvil: Jest 49/49 en 4 suites, `tsc --noEmit` sin errores, `eslint .` sin errores y exportación Android (`npx expo export --platform android --output-dir /private/tmp/casa-android-stage9`, 1174 módulos).
+- **Pendiente externo:** despliegue en Azure de los cambios locales de `Identity`, `Home` (migración `007_house_location.sql`) y `Assistant`, configuración real de Azure OpenAI + prueba viva sobre reportes reales (`scripts/test-live-assistant.py`), y captura de coordenadas reales de la casa por un administrador desde la app o endpoint autorizado.
+
+## Etapa 10 — Integración, SignalR, APIM y preparación local de Entrega A, 20 de noviembre de 2026
+
+Todo el alcance de software, contratos, infraestructura APIM y móvil de Etapa 10 quedó implementado y verificado en local dentro de `/Users/karma007/integrador9nocuatri` (sin despliegues en la nube ni compilación nativa `.apk` por ausencia local de Android SDK/Gradle y permanencia en modo local).
+
+- **SignalR y normalización backend (`Home`, `Assistant` y contratos):**
+  - En `backend/Home/src/CasaDomotica.Home.Api/Program.cs` se agregó validación explícita de autorización (`home:read` y UUID válido de `houseId`) en `/hubs/home/negotiate` antes de negociar con Azure SignalR Service.
+  - En `backend/Home/tests/CasaDomotica.Home.Application.Tests/HomeApiIntegrationTests.cs` se agregó `SignalRNegotiateRequiresAuthorizedHouseSessionAndNotifierRevokesAccess`, verificando rechazo `401`/`403` en negociación y emisión real de `stateChanged` y `permissionRevoked` con limpieza de suscripción en `HouseSubscriptions`.
+  - En `backend/Assistant/Program.cs` y `backend/Assistant.Tests/AuthorizationTests.cs` se agregaron `X-Correlation-ID`, `ProblemDetails` normalizado con `code` + `correlationId`, `Cors:Origins` configurable y sonda `GET /ready`; además se añadió `Services__SecurityUrl` a `scripts/deploy-assistant.py`.
+  - Documentación oficial del hub en `contracts/v1/SIGNALR_HUB.md`.
+- **Cliente móvil SignalR, limpieza de cachés, múltiples casas y Android (`mobile-app/casa-domotica`):**
+  - Implementado `src/core/realtime.ts` (`connectHouseRealtime`): cliente SignalR JSON Hub v1 compatible con Azure SignalR (`/hubs/home/negotiate`), handshake, pings, reconexión con backoff exponencial, invalidación en `stateChanged`, limpieza inmediata ante `permissionRevoked` y callback `onReconnected`.
+  - Actualizados `src/core/api.ts`, `src/core/models.ts` y `src/core/state.tsx`: se eliminaron los puertos/stubs sin adaptar (`ServiceExtensions`, `services()`, `missingService()`, `UnavailableScreen`), se conectó cambio de casa (`selectHouse`), actualización de permisos (`refreshProfile` en `permissionRevoked` / HTTP `403` / botón manual), limpieza completa de cachés y órdenes al cambiar cuenta/casa/rol, ticker de frescura (`> 60 s`) y bloqueo por reconciliación REST (`reconciling`) antes de habilitar controles.
+  - Actualizados `src/features/app/screens.tsx` (estado en tiempo real en `HomeScreen` y `SettingsScreen`, `sessionKey` en `TelemetryScreen` y `DoorScreen`), `src/features/app/AppScreen.tsx` (`BackHandler` Android y aviso de reconciliación), `README.md` y `docs/INTEGRACION.md`.
+  - Preparados `app.json` (`android.versionCode: 1`) y `eas.json` (perfil `preview` con `buildType: "apk"`).
+  - Nueva suite `__tests__/realtime.test.ts` + caso de callback `403` en `__tests__/api.test.ts`.
+- **APIM, verificación unificada y documentación operativa de Entrega A:**
+  - Creados `infra/apim/apim.bicep` (Consumption, CORS explícito sin `*`, rate-limit `120/min` por IP, `X-Correlation-ID`, eliminación de cabeceras internas y bloqueo `404` a cualquier ruta `/internal/`), `infra/apim/routes-manifest.json` y `scripts/deploy-apim.py` (`--validate`, `--deploy`, `--rollback`).
+  - Creados `scripts/verify-entrega-a.py` (batería reproducible completa) y `documentacion/desarrollo/MATRIZ_ENTREGA_A.md` (matriz de comprobaciones Etapas 1–10, revisión de capacidad/costos, alertas recomendadas, despliegue/reversión y referencia al contrato Raspberry).
+- **Verificaciones locales ejecutadas tras los cambios finales (`python3 scripts/verify-entrega-a.py --with-export`):**
+  - Backend `.NET 10`: Identity **35/35** (2 dominio + 33 aplicación), Home **60/60** (2 dominio + 58 aplicación), Security **23/23** (7 dominio + 16 infraestructura), Assistant **6/6** y Notifications **6/6** (**130/130** pruebas .NET aprobadas, 0 fallos, 0 omitidas).
+  - Contratos `v1`: **60/60** esquemas y OpenAPI (`Total: 60, failures: 0`), **121/121** fixtures (`Shape mismatches: 0, Semantic mismatches: 0`), **75** vínculos de matriz verificados, **6/6** casos adversariales rechazados y `test_service_authz_contract.py` aprobado (1 prueba OK).
+  - APIM (`scripts/deploy-apim.py --validate`): manifiesto válido con **5** servicios, **59** operaciones públicas explícitas y **5** rutas `/internal/` bloqueadas/excluidas.
+  - Móvil: `tsc --noEmit` (**0** errores), `eslint .` (**0** errores), Jest **52/52** en **5** suites (0 fallos, 0 omitidas) y exportación Android (`npx expo export --platform android --output-dir /private/tmp/casa-android-stage10`, **1175** módulos empaquetados).
+- **Pendientes externos / físicos para cerrar Entrega A en la nube y Entrega B:**
+  - Publicación en Azure de los cambios locales recientes (`Identity`, `Home`, `Security`, `Notifications`, `Assistant`) y de `infra/apim/apim.bicep` (`scripts/deploy-apim.py --deploy`).
+  - Generación de binario `.apk` instalable (mediante `eas build -p android --profile preview` o Android SDK/Gradle local no instalado actualmente en esta Mac) y pruebas interactivas en emulador/teléfono Android físico.
+  - Envío real de correos bajo acción del usuario, aprobación de Azure Face Limited Access, prueba viva de OpenAI sobre datos reales, configuración de coordenadas reales de la casa e integración física de la Raspberry Pi 4 en **Etapa 11**.

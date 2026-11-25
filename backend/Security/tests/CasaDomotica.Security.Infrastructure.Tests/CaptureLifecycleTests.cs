@@ -69,4 +69,27 @@ public sealed class CaptureLifecycleTests
         await new CaptureAnalysis(db, content, new Analyzer(), TimeProvider.System).RunOnceAsync(default);
         var completed = await db.Captures.AsNoTracking().SingleAsync(); Assert.Equal("completed", completed.AnalysisStatus); Assert.Equal("A test image.", completed.AnalysisText);
     }
+
+    [Fact]
+    public async Task AutomaticAnalysisPreferenceSchedulesPendingAnalysisOnNewCaptures()
+    {
+        var (connection, db, house, captureA) = await Database(); await using var connectionScope = connection; await using var dbScope = db;
+        var now = DateTimeOffset.UtcNow; var handler = new SecurityEvents(new SqlSecurityEventStore(db, TimeProvider.System));
+        string Event(Guid captureId, string etag) => JsonSerializer.Serialize(new { schemaVersion = 1, eventId = Guid.NewGuid(), correlationId = Guid.NewGuid(), houseId = house, sourceDeviceId = "camera-device", type = "CaptureAvailable", occurredAtUtc = now, receivedAtUtc = now, payload = new { captureId, blobName = $"{house:D}/camera-device/{captureId:D}.png", blobETag = etag } });
+        await handler.IngestAsync(Event(captureA, "etag-a"), default); db.ChangeTracker.Clear();
+        var manualRow = await db.Captures.AsNoTracking().SingleAsync(x => x.CaptureId == captureA);
+        Assert.Null(manualRow.AnalysisStatus);
+        db.Preferences.Add(new PreferenceRow { HouseId = house, CapturesEnabled = true, AnalysisEnabled = true, UpdatedAtUtc = now });
+        await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+        var captureB = Guid.NewGuid();
+        await handler.IngestAsync(Event(captureB, "etag-b"), default); db.ChangeTracker.Clear();
+        var autoRow = await db.Captures.AsNoTracking().SingleAsync(x => x.CaptureId == captureB);
+        Assert.Equal("pending", autoRow.AnalysisStatus);
+        Assert.NotNull(autoRow.AnalysisRequestedAtUtc);
+        var motion = JsonSerializer.Serialize(new { schemaVersion = 1, eventId = Guid.NewGuid(), correlationId = Guid.NewGuid(), houseId = house, sourceDeviceId = "motion-device", type = "MotionDetected", occurredAtUtc = now, receivedAtUtc = now, payload = new { roomId = "sala", securityModeApplied = "armed" } });
+        await handler.IngestAsync(motion, default);
+        var outbox = await db.Outbox.AsNoTracking().SingleAsync();
+        using var outboxJson = JsonDocument.Parse(outbox.BodyJson);
+        Assert.True(outboxJson.RootElement.GetProperty("payload").GetProperty("capturesEnabled").GetBoolean());
+    }
 }
