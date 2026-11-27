@@ -1,0 +1,54 @@
+flowchart TB
+    APP["App móvil\nReact Native + Expo"]
+    GW["Azure API Management\nEntrada HTTPS de las APIs"]
+    ID["Identidad\nAPI .NET"]
+    HOME["Casa y dispositivos\nAPI .NET + Functions"]
+    SEC["Seguridad y accesos\nAPI .NET + Functions"]
+    NOTIF["Notificaciones\nFunctions .NET"]
+    AI["Asistente\nAPI .NET"]
+    BUS["Azure Service Bus\nEventos entre servicios"]
+    DBS[("Azure SQL\nBases privadas por servicio")]
+    HUB["Azure IoT Hub"]
+    RT["Azure SignalR\nEstado y señalización"]
+    FACE["Face API y Vision"]
+    BLOB[("Blob Storage\nCapturas privadas")]
+    MAIL["Communication Services\nEmail"]
+    FOUNDRY["Azure OpenAI en Foundry"]
+    MAPS["Azure Maps"]
+    TURN["VM Azure con coturn\nVideo WebRTC"]
+    PI["Raspberry Pi\nWorker .NET"]
+    HW["Sensores, cámara, luces y apertura"]
+
+    APP --> GW
+    GW --> ID
+    GW --> HOME
+    GW --> SEC
+    GW --> AI
+    GW --> NOTIF
+    ID <--> BUS
+    HOME <--> BUS
+    SEC <--> BUS
+    BUS --> NOTIF
+    ID --> DBS
+    HOME --> DBS
+    SEC --> DBS
+    NOTIF --> DBS
+    SEC -->|"Orden inmediata autorizada"| HOME
+    HOME <-->|"Control"| HUB
+    PI <-->|"MQTT sobre TLS"| HUB
+    HUB -->|"Telemetría"| HOME
+    HOME --> RT
+    SEC <--> RT
+    RT <--> APP
+    RT <-->|"Señalización"| PI
+    PI <-->|"Control local"| HW
+    PI -->|"Carga HTTPS autorizada"| BLOB
+    SEC --> BLOB
+    SEC --> FACE
+    NOTIF --> MAIL
+    HOME --> MAPS
+    AI -->|"Consultas autorizadas"| HOME
+    AI -->|"Consultas autorizadas"| SEC
+    AI --> FOUNDRY
+    PI <-->|"WebRTC cifrado"| TURN
+    TURN <-->|"WebRTC cifrado"| APP

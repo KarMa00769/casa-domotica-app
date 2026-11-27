@@ -122,4 +122,4 @@ python3 -m venv .venv && .venv/bin/pip install pyserial
 .venv/bin/python device/tests/test_protocol_local.py
 ```
 
-Cubre 12 comprobaciones: `ready`, `ping`, luz, duplicado exacto, payload cambiado, modo, puerta y estado.
+Cubre 13 comprobaciones: `ready`, `ping`, luz, duplicado exacto, payload cambiado, modo, puerta y estado.

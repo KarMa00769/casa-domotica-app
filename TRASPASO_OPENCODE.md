@@ -94,3 +94,14 @@ Las comprobaciones reales existentes incluyen `scripts/test-live-home.py`, `scri
 El grupo del proyecto es `rg-integrador9nocuatri`. Los servicios usados incluyen Identity, Home y Security en App Service, SQL separado, Key Vault, IoT Hub, Service Bus con `house-events-v1`, almacenamiento Blob privado (`captures` y `video-streams`) y Vision. Home tiene `Storage Blob Data Contributor` limitado a cada contenedor que usa. Hay otros recursos y funcionalidades todavía pendientes: consultar el plan y el estado antes de decidir cambios. Las identidades administradas deben tener permisos limitados a sus recursos.
 
 El plan App Service disponible es gratuito y ha mostrado demoras o respuestas 503 durante arranques y despliegues. Los scripts conservan diagnósticos protegidos localmente; no imprimirlos sin sanear. Evitar duplicar operaciones Azure mientras sigan ejecutándose. Registrar cualquier costo o dependencia externa real y no tratar un recurso `Running` como prueba de funcionalidad.
+
+## Actualización del 26 de noviembre de 2026
+
+- El repositorio `KarMa00769/casa-domotica-app` recibió el paquete `device/` (ESP32, agente nuevo, instalación y pruebas).
+- La copia canónica de trabajo es `/Users/karma007/github/casa-domotica-app`.
+- `device/agent` se conserva como agente nuevo en evaluación; `documentacion/device/raspberry-agent` sigue intacto como referencia. Ninguno reemplaza al otro.
+- Se corrigió la telemetría de movimiento del agente nuevo para que no quede en `true` indefinidamente.
+- Se ejecutaron 130 pruebas .NET, 52 móviles, 60 esquemas, 121 fixtures, 75 vínculos de matriz, 42 pruebas del agente nuevo y 78 del agente viejo.
+- Notifications volvió a `/ready` 200 tras agregar la regla exacta de Azure SQL y reiniciar la Function.
+- La app corre en `tmux` como `casa-expo` en `http://localhost:8089`.
+- Siguen pendientes: hardware físico, cámara CSI, `StartVideo`, device twin del agente nuevo, ruta Azure IoT, APK, APIM, correo real, Face, ubicación real y OpenAI con datos reales.

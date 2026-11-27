@@ -10,6 +10,9 @@ contracts/.venv/
 contracts/**/__pycache__/
 contracts/**/*.pyc
 
+# Device test venv
+.venv-device/
+
 # Node.js / mobile
 node_modules/
 .expo/

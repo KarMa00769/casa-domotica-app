@@ -238,3 +238,41 @@ Todo el alcance de software, contratos, infraestructura APIM y móvil de Etapa 1
   - Publicación en Azure de los cambios locales recientes (`Identity`, `Home`, `Security`, `Notifications`, `Assistant`) y de `infra/apim/apim.bicep` (`scripts/deploy-apim.py --deploy`).
   - Generación de binario `.apk` instalable (mediante `eas build -p android --profile preview` o Android SDK/Gradle local no instalado actualmente en esta Mac) y pruebas interactivas en emulador/teléfono Android físico.
   - Envío real de correos bajo acción del usuario, aprobación de Azure Face Limited Access, prueba viva de OpenAI sobre datos reales, configuración de coordenadas reales de la casa e integración física de la Raspberry Pi 4 en **Etapa 11**.
+
+## Despliegue y pruebas vivas en Azure (Etapas 6–10) — 24 de noviembre de 2026
+
+Se ejecutaron secuencialmente los despliegues y migraciones hacia los recursos existentes en `rg-integrador9nocuatri`, junto con las comprobaciones HTTP vivas (sin datos simulados ni envíos reales de correo):
+
+- **Servicios publicados y verificados (`/ready` contra Azure SQL / configuración):**
+  - `Identity` (`https://i9n-identity-karma26.azurewebsites.net`): migración `002_members_and_tokens.sql`, permiso `home:manage`, llaves públicas de servicios fijadas y `/ready` `200`.
+  - `Home` (`https://i9n-home-karma26.azurewebsites.net`): migración `007_house_location.sql`, validación de `/hubs/home/negotiate`, `--verify-sql-isolation` aprobado y rutas protegidas de captura/video verificadas; `/ready` `200`.
+  - `Security` (`https://i9n-security-karma26.azurewebsites.net`): migraciones `003_security_preferences.sql` y `004_persons_and_biometrics.sql`, permisos Service Bus/Blob/Vision/Key Vault y `/ready` `200`.
+  - `Notifications` (`https://func-i9n-notify-karma26.azurewebsites.net`): migración SQL aplicada ejecutando la DLL compilada (`deploy-notifications.py`), `ConsumeNotificationEvents` indexada en Flex Consumption, detección de IP exacta observada por SQL (`40615`) en `NotificationFunctions.cs` + `deploy-notifications.py` agregada en `sql-i9n-karma26`, referencias Key Vault `Resolved` y `/ready` `200`.
+  - `Assistant` (`https://i9n-assistant-karma26.azurewebsites.net`): desplegado con `Services__SecurityUrl`, `/health` `200`, `/ready` `200` y ajuste `--track-status false` en `scripts/deploy-assistant.py`.
+- **Pruebas vivas y diagnósticos reales ejecutados después del despliegue:**
+  - `python3 scripts/test-live-home.py`: aprobado (0 lecturas reales, aislamiento entre casas, dispositivo desconocido, expiración/tombstones de comandos y rechazo tras logout).
+  - `python3 scripts/test-live-security.py`: aprobado (0 registros reales en actividad e incidentes, acceso `diagnostics/bus`, rechazo de casa ajena/evento desconocido y rechazo de sesión revocada).
+  - `python3 scripts/test-live-notifications.py`: aprobado (lectura autorizada de preferencias, rechazo de casa ajena y entrega inexistente, `diagnostics/bus` `200`, `diagnostics/email-provider` `200`, sonda `recipient/verify` en `dryRun=True` `202` sin enviar correo real y rechazo tras logout).
+  - `python3 scripts/test-live-assistant.py`: aprobado (respuesta autorizada sin reportes ficticios, rechazo `401`/`403` y sesión revocada).
+  - Consultas de estado real: `GET .../location` en `Home` devolvió `404` (`House location is not configured.`), `GET .../diagnostics/face` en `Security` devolvió `200` con `available: false` (`faceNotConfigured`) y `GET .../diagnostics/model` en `Assistant` devolvió `200` (`ready`, `deployment: "casa-asistente-nano"`).
+- **Configuración móvil local:** añadida la URL pública `EXPO_PUBLIC_NOTIFICATIONS_URL=https://func-i9n-notify-karma26.azurewebsites.net` en `.env.local` (fuera de Git).
+- **Pendientes remanentes:** importar las APIs en `apim-i9n-karma26` (actualmente devuelve `[]` en `az apim api list`), volver a sincronizar hacia `KarMa00769/casa-domotica-app` los ajustes de despliegue de hoy (`NotificationFunctions.cs`, `deploy-notifications.py`, `deploy-assistant.py`, `ESTADO_BACKEND_AZURE.md`), compilar/probar el `.apk` en Android, cargar coordenadas reales de casa, aprobar Azure Face si se usa en nube e integrar la Raspberry Pi 4 en Etapa 11.
+
+## Integración del paquete `device` y verificación local — 26 de noviembre de 2026
+
+- **Pull:** `KarMa00769/casa-domotica-app` avanzó de `6841180` a `3a00468` (`Device: add ESP32 firmware, agent and Raspberry Pi package`). Se añadieron 25 archivos y 4,152 líneas.
+- **Copia canónica:** el trabajo se centraliza en `/Users/karma007/github/casa-domotica-app`. Se migraron desde el árbol local la documentación histórica, el agente viejo, QEMU, contratos y material de entrega, excluyendo secretos, imágenes de VM, dependencias y bases.
+- **Agentes:** `device/agent` se conserva como agente nuevo en evaluación; `documentacion/device/raspberry-agent` permanece intacto como referencia. Ninguno reemplaza al otro todavía.
+- **Corrección:** la telemetría de movimiento ya no queda en `true` para siempre. El pulso del evento se reporta una vez y el estado vuelve al valor actual del PIR.
+- **Documentación del agente:** se corrigieron los conteos a 42 comprobaciones locales, 13 de protocolo y 37 eventos validados.
+- **Pruebas ejecutadas:**
+  - Backend .NET: 130/130 (Home 60, Identity 35, Security 23, Assistant 6, Notifications 6), más build de Home.Functions sin warnings.
+  - Contratos: 60/60 esquemas, 121/121 fixtures, 75/75 vínculos de matriz y 6/6 casos adversariales rechazados.
+  - Móvil: 52/52 Jest, TypeScript y ESLint sin errores.
+  - Agente nuevo: 42/42 locales; protocolo y hardware quedan bloqueados por falta de equipo.
+  - Agente viejo: 78/78 unitarias.
+- **App local:** Expo corre en `tmux` como `casa-expo` y `http://localhost:8089` responde `200`.
+- **Conexión real:** login `200`, `/identity/me` `200` con una casa, `GET /houses/{id}/status` `404 noReport` y `GET /resources` `200` con cero recursos. Es el resultado esperado sin dispositivo físico.
+- **Notifications:** se agregó la regla exacta `notifications-fn-observed-2` (`138.91.144.67`) en Azure SQL y se reinició la Function. `/health` y `/ready` responden `200`.
+- **Estado de salud actual:** Identity, Home, Security, Assistant y Notifications responden `200` en `/health` y `/ready`.
+- **Pendientes que no se simulan:** Raspberry Pi 4B, ESP32, cámara CSI, `CaptureImage` físico, `StartVideo`, device twin del agente nuevo, ruta Azure IoT del agente nuevo, APK instalado, APIM importado, correo real, Face aprobado, coordenadas reales y OpenAI con datos reales.

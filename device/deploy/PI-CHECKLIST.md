@@ -10,7 +10,7 @@ Tiempo objetivo: **45 minutos** de instalación + 30 de cámara + 30 de evidenci
 - [ ] `device/deploy/env.example` copiado y rellenado en un borrador (sin la cadena aún).
 - [ ] `device/deploy/install.sh --check` revisado (sintaxis y requisitos).
 - [ ] Firmware del ESP32 flasheado y `bringup.py` en verde con todos los componentes.
-- [ ] Banco local del agente en verde (39 comprobaciones).
+- [ ] Banco local del agente en verde (42 comprobaciones).
 - [ ] Cadena de conexión IoT recibida del compañero de Azure.
 
 ## Viernes — secuencia

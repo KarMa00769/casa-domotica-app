@@ -179,6 +179,12 @@ def main():
             'Logging__LogLevel__Default': 'Warning',
         })
 
+        publish = directory / 'publish'
+        build_result = subprocess.run(['dotnet', 'publish', str(PROJECT), '-c', 'Release', '-p:UseAppHost=false', '-o', str(publish), '--verbosity', 'quiet'], cwd=ROOT, capture_output=True, text=True)
+        if build_result.returncode:
+            (ROOT / 'secrets/notifications-publish.log').write_text(build_result.stdout + build_result.stderr)
+            raise RuntimeError('Notifications publish failed; protected diagnostics retained locally.')
+
         ip = str(ipaddress.ip_address(urllib.request.urlopen('https://api.ipify.org', timeout=15).read().decode().strip()))
         rule = 'notifications-deploy-local'
         existing_rules = {item['name']: item for item in home.az('sql', 'server', 'firewall-rule', 'list', '--resource-group', GROUP, '--server', SERVER)}
@@ -187,9 +193,10 @@ def main():
         home.az('sql', 'server', 'firewall-rule', 'create', '--resource-group', GROUP, '--server', SERVER, '--name', rule, '--start-ip-address', ip, '--end-ip-address', ip, output=False)
         try:
             print('Applying Notifications migration to Azure SQL.', flush=True)
+            operator_dll = publish / 'CasaDomotica.Notifications.Functions.dll'
             for attempt in range(6):
                 result = subprocess.run(
-                    ['dotnet', 'run', '--no-launch-profile', '--project', str(PROJECT), '--', '--migrate', '--provision-runtime'],
+                    ['dotnet', str(operator_dll), '--migrate', '--provision-runtime'],
                     cwd=ROOT,
                     env=environment,
                     capture_output=True,
@@ -208,7 +215,8 @@ def main():
         finally:
             home.az('sql', 'server', 'firewall-rule', 'delete', '--resource-group', GROUP, '--server', SERVER, '--name', rule, output=False)
 
-        for index, address in enumerate(filter(None, existing.get('possibleOutboundIpAddresses', '').split(','))):
+        outbound_csv = raw_site.get('properties', {}).get('possibleOutboundIpAddresses') or existing.get('possibleOutboundIpAddresses') or ''
+        for index, address in enumerate(filter(None, outbound_csv.split(','))):
             address = str(ipaddress.ip_address(address))
             home.az('sql', 'server', 'firewall-rule', 'create', '--resource-group', GROUP, '--server', SERVER, '--name', f'notifications-fn-egress-{index}', '--start-ip-address', address, '--end-ip-address', address, output=False)
 
@@ -237,12 +245,6 @@ def main():
         path.write_text(json.dumps(settings))
         home.az('functionapp', 'config', 'appsettings', 'set', '--resource-group', GROUP, '--name', APP, '--settings', '@' + str(path), output=False)
 
-        publish = directory / 'publish'
-        result = subprocess.run(['dotnet', 'publish', str(PROJECT), '-c', 'Release', '-p:UseAppHost=false', '-o', str(publish), '--verbosity', 'quiet'], cwd=ROOT, capture_output=True, text=True)
-        if result.returncode:
-            (ROOT / 'secrets/notifications-publish.log').write_text(result.stdout + result.stderr)
-            raise RuntimeError('Notifications publish failed; protected diagnostics retained locally.')
-
         archive = directory / 'notifications.zip'
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as package:
             for item in sorted(publish.rglob('*')):
@@ -260,12 +262,32 @@ def main():
     if not any(name.endswith('/ConsumeNotificationEvents') for name in functions):
         raise RuntimeError('Deployment completed, but ConsumeNotificationEvents was not indexed.')
 
+    observed_addresses = set()
     for _ in range(18):
         try:
             with urllib.request.urlopen(f'https://{existing["properties"]["defaultHostName"]}/ready', timeout=20) as response:
                 if response.status == 200:
                     print('Notifications readiness verified against Azure SQL.', flush=True)
                     return
+        except urllib.error.HTTPError as error:
+            try:
+                diagnostic = json.loads(error.read())
+                if diagnostic.get('dependencyErrorCode') == 40615 and diagnostic.get('dependencyClientAddress'):
+                    address = str(ipaddress.ip_address(diagnostic['dependencyClientAddress']))
+                    if address not in observed_addresses:
+                        print('Adding the exact Notifications egress address observed by Azure SQL.', flush=True)
+                        home.az(
+                            'sql', 'server', 'firewall-rule', 'create',
+                            '--resource-group', GROUP,
+                            '--server', SERVER,
+                            '--name', f'notifications-fn-observed-{len(observed_addresses)}',
+                            '--start-ip-address', address,
+                            '--end-ip-address', address,
+                            output=False,
+                        )
+                        observed_addresses.add(address)
+            except (ValueError, TypeError):
+                pass
         except (urllib.error.URLError, TimeoutError):
             pass
         time.sleep(5)

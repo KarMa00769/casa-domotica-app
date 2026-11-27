@@ -28,7 +28,7 @@ máquina con el mismo código y el mismo `systemd`.
 uv venv $HOME/.local/share/casa-domotica/venv --python 3.12
 uv pip install --python $HOME/.local/share/casa-domotica/venv/bin/python pyserial jsonschema referencing
 
-# Banco completo con placa simulada (39 comprobaciones)
+# Banco completo con placa simulada (42 comprobaciones)
 $HOME/.local/share/casa-domotica/venv/bin/python device/tests/test_agent_local.py
 
 # Integración real con el ESP32 y la webcam
@@ -93,8 +93,14 @@ Verificado en esta máquina:
 - Enlace serie con el ESP32 real, `ready`, `ack` y deduplicación.
 - `SetLight`, `SetLightingMode`, `SetSecurityMode`, `OpenDoor` con confirmación de la placa.
 - `CaptureImage` con webcam real (`/dev/video0`) → JPEG de 7.4 KB subido al doble.
-- 36 eventos del banco local validados contra los esquemas de `contracts/`.
+- 37 eventos del banco local validados contra los esquemas de `contracts/`.
 - Reinicio del agente: las órdenes en ejecución quedan `unknown`, no se repiten.
+
+Revalidación local del **26 de noviembre de 2026**:
+
+- 42/42 comprobaciones del banco local, sin hardware conectado.
+- Corregida la telemetría de movimiento: el pulso ya no queda en `true` indefinidamente.
+- Las pruebas de ESP32, cámara, R307, servo y Raspberry siguen pendientes de una nueva sesión con hardware.
 
 Componentes físicos verificados en la placa real:
 
@@ -110,3 +116,5 @@ Pendiente:
 
 - Cámara CSI y `rpicamera` (solo en la Pi).
 - Ruta Azure IoT (identidad, cadena de conexión y binding los entrega el compañero de Azure).
+- `StartVideo` no está implementado en este agente.
+- Device twin y configuración deseada no se manejan; la configuración viene por variables de entorno.

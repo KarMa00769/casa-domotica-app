@@ -406,13 +406,18 @@ class DeviceAgent:
         state = self._store.state()
         status = self._serial.status or {}
         light_percent = float(status.get("ldr", 0) or 0) if self._cfg.ldr_enabled else 0.0
+        # The board event is a pulse; the status frame carries the current PIR level.
+        # Keep the event until the next report, then follow the board instead of
+        # leaving motion stuck at true forever.
+        detected = self._motion or bool(status.get("motion", 0))
         snapshot = light_snapshot(state["light_on"], state["lighting_mode"], state["applied_at"])
         self._store.enqueue(
             device_state(self._cfg.light_id, state["revision"], state["security_mode"], snapshot)
         )
         self._store.enqueue(
-            telemetry(light_percent, self._motion, state["light_on"], state["security_mode"])
+            telemetry(light_percent, detected, state["light_on"], state["security_mode"])
         )
+        self._motion = bool(status.get("motion", 0))
         self._last_report = time.monotonic()
 
     def _deliver_outbox(self) -> None:

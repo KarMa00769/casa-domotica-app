@@ -84,6 +84,16 @@ def wait_state(home: HomeDouble, predicate, timeout: float = 6.0):
     )
 
 
+def wait_new(home: HomeDouble, start: int, predicate, timeout: float = 6.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for event in home.events[start:]:
+            if predicate(event):
+                return event
+        time.sleep(0.05)
+    return None
+
+
 def main() -> int:
     workdir = tempfile.mkdtemp(prefix="casa-agent-")
     home = HomeDouble()
@@ -179,6 +189,24 @@ def main() -> int:
         check(motion is not None, "MotionDetected emitido")
         check(motion is not None and motion["payload"]["roomId"] == "sala", "motion con roomId de la luz")
         check(motion is not None and motion["payload"]["securityModeApplied"] == "armed", "motion con modo armed")
+
+        # El evento de movimiento es un pulso; la telemetría debe reflejarlo y
+        # volver al estado actual de la placa, no quedarse en true para siempre.
+        start = len(home.events)
+        motion_telemetry = wait_new(
+            home, start,
+            lambda event: event.get("type") == "TelemetryReported" and event["payload"]["motion"] is True,
+        )
+        check(motion_telemetry is not None, "telemetría con movimiento detectado")
+
+        fake.status["motion"] = 0
+        start = len(home.events)
+        clear_telemetry = wait_new(
+            home, start,
+            lambda event: event.get("type") == "TelemetryReported" and event["payload"]["motion"] is False,
+            timeout=2.0,
+        )
+        check(clear_telemetry is not None, "telemetría vuelve a sin movimiento")
 
         fake.push({"t": "ev", "k": "finger", "ok": 1, "tpl": 3, "conf": 88})
         access = home.wait_kind("AccessRequested", timeout=6.0)

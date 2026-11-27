@@ -47,12 +47,12 @@ def main():
                     entry = zipfile.ZipInfo(path.relative_to(publish).as_posix()); entry.create_system = 3; entry.external_attr = 0o100644 << 16; entry.compress_type = zipfile.ZIP_DEFLATED
                     package.writestr(entry, path.read_bytes())
         print('Publishing Assistant application.', flush=True)
-        az('webapp', 'deploy', '--resource-group', GROUP, '--name', APP, '--src-path', str(archive), '--type', 'zip', output=False)
+        az('webapp', 'deploy', '--resource-group', GROUP, '--name', APP, '--src-path', str(archive), '--type', 'zip', '--track-status', 'false', output=False)
     for _ in range(12):
         try:
-            with urllib.request.urlopen('https://' + app['defaultHostName'] + '/health', timeout=20) as response:
+            with urllib.request.urlopen('https://' + app['defaultHostName'] + '/ready', timeout=20) as response:
                 if response.status == 200:
-                    print('Assistant health endpoint responded. Real model calls require a real house report.'); return
+                    print('Assistant readiness endpoint responded. Real model calls require a real house report.'); return
         except (OSError, TimeoutError): pass
         time.sleep(5)
     raise RuntimeError('Assistant health did not become ready.')
