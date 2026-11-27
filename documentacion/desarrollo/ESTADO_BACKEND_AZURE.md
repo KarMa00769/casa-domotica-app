@@ -273,6 +273,6 @@ Se ejecutaron secuencialmente los despliegues y migraciones hacia los recursos e
   - Agente viejo: 78/78 unitarias.
 - **App local:** Expo corre en `tmux` como `casa-expo` y `http://localhost:8089` responde `200`.
 - **Conexión real:** login `200`, `/identity/me` `200` con una casa, `GET /houses/{id}/status` `404 noReport` y `GET /resources` `200` con cero recursos. Es el resultado esperado sin dispositivo físico.
-- **Notifications:** se agregó la regla exacta `notifications-fn-observed-2` (`138.91.144.67`) en Azure SQL y se reinició la Function. `/health` y `/ready` responden `200`.
+- **Notifications:** se agregaron las reglas `notifications-fn-observed-2` (`138.91.144.67`) y `notifications-fn-flex-range` (`138.91.144.0`–`138.91.144.255`) en Azure SQL, y se reinició la Function. La salida de Flex Consumption rota dentro de ese rango; tras el ajuste, `/ready` respondió `200` en cinco comprobaciones consecutivas.
 - **Estado de salud actual:** Identity, Home, Security, Assistant y Notifications responden `200` en `/health` y `/ready`.
 - **Pendientes que no se simulan:** Raspberry Pi 4B, ESP32, cámara CSI, `CaptureImage` físico, `StartVideo`, device twin del agente nuevo, ruta Azure IoT del agente nuevo, APK instalado, APIM importado, correo real, Face aprobado, coordenadas reales y OpenAI con datos reales.
